@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-for (const file of ['content.js', 'review-panel.js']) {
+for (const file of ['content.js', 'application-run.js', 'review-panel.js']) {
   const filePath = path.resolve(__dirname, '../extension/dist', file);
   if (!fs.existsSync(filePath)) {
     console.error(`Missing ${file}. Run "npm run build" first.`);

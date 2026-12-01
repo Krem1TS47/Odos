@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { WorkdayAdapter } from '../../extension/src/content/adapters/workday';
-import { manualStateReadable, readManualControl } from '../../extension/src/content/adapters/workdayQuestions';
+import { manualStateReadable, readManualControl } from '../../extension/src/content/adapters/questionInventory';
 import { looksLikeApplicationForm } from '../../extension/src/content/run/frameGate';
 import { executeAutofill } from '../../extension/src/content/autofillEngine';
 import { decideNextStep } from '../../extension/src/content/run/applicationRun';

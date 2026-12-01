@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Fixture Engineer at Example</title></head>
+<body>
+  <h1 class="app-title">Fixture Engineer</h1>
+  <span class="company-name">at Example</span>
+  <form aria-label="Newsletter"><label>Newsletter email <input data-test="unrelated" id="newsletter" type="email"></label></form>
+  <form class="application--form" id="application-form" aria-label="Job application">
+    <div class="application--questions">
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="first_name-label" for="first_name" class="label">First Name<span aria-hidden="true">*</span></label>
+        <input data-test="name" id="first_name" name="job_application[first_name]" autocomplete="given-name" aria-required="true">
+      </div></div></div>
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="email-label" for="email" class="label">Email<span aria-hidden="true">*</span></label>
+        <input data-test="email" type="email" id="email" name="job_application[email]" autocomplete="email" aria-required="true">
+      </div></div></div>
+      <div class="field-wrapper">
+        <label for="question_skills" class="label">Which programming languages do you use?</label>
+        <select multiple data-test="extra" id="question_skills"><option>Python</option><option>SQL</option><option>Go</option></select>
+      </div>
+      <div class="field-wrapper">
+        <label for="question_workshop" class="label">Which workshop would you lead?<span aria-hidden="true">*</span></label>
+        <textarea data-test="unknown" required id="question_workshop"></textarea>
+      </div>
+      <div class="field-wrapper" id="question_training">
+        <label for="training" class="label">Confirm equipment training<span aria-hidden="true">*</span></label>
+        <button type="button" data-test="consent" role="checkbox" id="training" aria-required="true" aria-checked="false">Confirm</button>
+      </div>
+      <div class="field-wrapper" id="question_signature">
+        <label for="signature" class="label">Draw your initials</label><canvas data-test="opaque" id="signature" tabindex="0"></canvas>
+      </div>
+    </div>
+    <button type="submit" id="submit_app" data-test="submit">Submit application</button>
+  </form>
+</body>
+</html>

@@ -1,5 +1,19 @@
 # What keeps Odos from filling job applications correctly
 
+## Single-page application update · December 1, 2026
+
+Greenhouse, Lever and Ashby now keep the review open when a required question is unanswered or a form changes a previously verified answer. Odos rechecks the application when the applicant presses Submit. A newly required question or a reverted email can therefore reopen review even after the panel showed the application was ready. [Submission and change handling](../extension/src/content/run/singlePageReview.ts)
+
+| Platform | What the adapters now verify |
+| --- | --- |
+| Greenhouse | Saved classic and modern boards establish the expected questions, labels and required flags. The browser fixture verifies that both Python and SQL remain selected on the form. [Greenhouse regressions](../tests/unit/greenhouse_review.test.ts) |
+| Lever | Custom question cards retain their prompts and option labels. The structured location check compares the displayed city with the value Lever stores for submission, including after the form replaces the control. [Lever regressions](../tests/unit/lever_adapter.test.ts) |
+| Ashby | The saved application exposes 16 questions across two sections. Odos recognizes required custom toggles and grouped disclosure choices and excludes the separate résumé-import widget. [Ashby regressions](../tests/unit/ashby_adapter.test.ts) |
+
+All three local Chromium flows passed with the packaged extension. Each fixture preserved an applicant's existing answer, exposed unfamiliar questions, and caught a changed email, including a silent change at submission time. Each received exactly one application after correction, with the expected date and choices. [Packaged browser test and payload assertions](../tests/e2e/single-page.mjs)
+
+On public postings, all three employer forms retained fictional contact details and showed questions for review. Outbound requests were blocked before filling. Lever also retained the contact details in its native submission data. Acceptance by the employers' servers, choices that require a live lookup and the original Nasdaq Workday failure remain unverified. [Anthropic on Greenhouse](https://job-boards.greenhouse.io/anthropic/jobs/5183044008) · [Palantir on Lever](https://jobs.lever.co/palantir/ac978161-6f46-4f6b-ad9e-a258e642751c/apply) · [Ashby on Ashby](https://jobs.ashbyhq.com/ashby/0020099f-9bb3-4da9-9808-4556564f5301/application)
+
 ## Workday implementation update · December 1, 2026
 
 Odos now inventories visible Workday questions separately from its supported writers. Before advancing, it rediscovers the step and compares each expected answer with the live widget, including replacement controls, date segments and complete selection sets. A changed answer returns to review with the value Workday displays. For an unfamiliar widget whose value Workday does not expose, the applicant can confirm that individual question on the form. [Question inventory](../extension/src/content/adapters/workdayQuestions.ts) · [Pre-navigation checks](../extension/src/content/run/pageFill.ts) · [Rollback and late-question regressions](../tests/unit/workday_review_gate.test.ts)

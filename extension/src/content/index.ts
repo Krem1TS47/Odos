@@ -7,22 +7,35 @@ import { detectAts } from '../detect';
 import { BUILD_ID } from '../core/buildInfo';
 import { installSubmittedJobGuard } from './submittedJobGuard';
 import type * as ReviewModule from './ui/panel';
-import { ApplicationRun } from './run/applicationRun';
+import type { ApplicationRun } from './run/applicationRun';
 import { looksLikeApplicationForm, sameWorkdayApplication } from './run/frameGate';
 import { waitForCondition } from '../core/dom';
 import { RunContinuation } from './run/messaging';
 
+const w = window as unknown as {
+  __odosContentLoaded?: boolean;
+  OdosApplication?: { ApplicationRun: typeof ApplicationRun };
+  OdosReview?: typeof ReviewModule;
+};
 let activeRun: ApplicationRun | null = null;
+let starting = false;
 
 async function runOdos(continuation?: RunContinuation): Promise<string> {
-  if (activeRun?.isRunning) return 'Odos is already working on this page.';
-  if (!w.OdosReview) {
-    const result = await chrome.runtime.sendMessage({ type: 'LOAD_REVIEW_PANEL' });
-    if (!result?.success || !w.OdosReview) throw new Error(result?.error || 'Could not load the Odos review panel.');
+  if (starting || activeRun?.isRunning) return 'Odos is already working on this page.';
+  starting = true;
+  try {
+    if (!w.OdosApplication || !w.OdosReview) {
+      const result = await chrome.runtime.sendMessage({ type: 'LOAD_APPLICATION_RUNTIME' });
+      if (!result?.success || !w.OdosApplication || !w.OdosReview) {
+        throw new Error(result?.error || 'Could not load Odos for this application.');
+      }
+    }
+    activeRun?.cancel();
+    activeRun = new w.OdosApplication.ApplicationRun(w.OdosReview.ReviewPanelController);
+    return await activeRun.start(continuation);
+  } finally {
+    starting = false;
   }
-  activeRun?.cancel();
-  activeRun = new ApplicationRun(w.OdosReview.ReviewPanelController);
-  return activeRun.start(continuation);
 }
 
 function registerMessageListener(): void {
@@ -58,7 +71,6 @@ function registerMessageListener(): void {
   });
 }
 
-const w = window as unknown as { __odosContentLoaded?: boolean; OdosReview?: typeof ReviewModule };
 if (!w.__odosContentLoaded) {
   w.__odosContentLoaded = true;
   console.log(`[Odos] Content script active (build ${BUILD_ID}) on:`, window.location.href);

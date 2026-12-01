@@ -41,7 +41,7 @@ export interface PageNavigator {
   /** Human-readable step name for the panel ("My Experience"). */
   pageTitle(doc: Document): string;
   /** Visible validation errors on the current step. */
-  validationErrors(doc: Document): string[];
+  validationErrors(doc: Document, application?: Element): string[];
 }
 
 export const NEXT_TEXT = /^(next|next step|next page|continue|save (and|&) continue|save (and|&) next|proceed|continue to next step|go to next step)\b/i;
@@ -68,13 +68,21 @@ function visibleButtons(doc: Document): HTMLElement[] {
   return Array.from(doc.querySelectorAll<HTMLElement>(BUTTON_SELECTOR)).filter((b) => isElementVisible(b, { computed: false }));
 }
 
+function visibleErrors(root: Document | Element, selector: string, computed: boolean): string[] {
+  return Array.from(root.querySelectorAll(selector))
+    .filter(e => isElementVisible(e, { computed }))
+    .map(e => (e.textContent || '').replace(/\s+/g, ' ').trim())
+    .filter(t => t.length > 0 && t.length < 300)
+    .slice(0, 10);
+}
+
 export const SINGLE_PAGE_NAVIGATOR: PageNavigator = {
   multiPage: false,
   findNextButton: () => null,
   isFinalPage: () => true,
   pageSignature: (doc) => doc.location?.href || '',
   pageTitle: () => '',
-  validationErrors: () => []
+  validationErrors: (_doc, root) => root ? visibleErrors(root, '.field-error,.error-message,[class*="errorMessage"],[data-field-error]', true) : []
 };
 
 export interface GenericNavigatorOptions {
@@ -142,11 +150,7 @@ export function createNavigator(options: GenericNavigatorOptions = {}): PageNavi
     },
     validationErrors(doc) {
       const sel = options.errorSelector ? `${options.errorSelector}, ${ERROR_SELECTOR}` : ERROR_SELECTOR;
-      return Array.from(doc.querySelectorAll(sel))
-        .filter((e) => isElementVisible(e, { computed: false }))
-        .map((e) => (e.textContent || '').replace(/\s+/g, ' ').trim())
-        .filter((t) => t.length > 0 && t.length < 300)
-        .slice(0, 10);
+      return visibleErrors(doc, sel, false);
     }
   };
 }
@@ -190,18 +194,19 @@ export function clickAdvanceButton(btn: HTMLElement): void {
 }
 
 /** Panel copy for each stop reason. */
-export function describeStop(reason: StopReason, detail: { required?: number; errors?: string[]; next?: string } = {}): string {
+export function describeStop(reason: StopReason, detail: { required?: number; errors?: string[]; next?: string; recheck?: boolean } = {}): string {
+  const action = detail.recheck ? 'Recheck answers' : 'Continue';
   switch (reason) {
     case 'single_page':
       return 'Review your answers and submit when ready.';
     case 'review_page':
       return 'Reached the review page. Check everything and submit yourself.';
     case 'needs_input':
-      return `${detail.required ?? 0} required field(s) on this page need your answer. Fill them, then press Continue.`;
+      return `${detail.required ?? 0} required ${detail.required === 1 ? 'question needs' : 'questions need'} your answer. Complete the form, then select ${action}.`;
     case 'review_fields':
-      return 'Review the highlighted questions. You can answer them here or on the form, then Continue. Optional questions can be left blank.';
+      return `Review the highlighted questions, then select ${action}. You can leave optional questions blank.`;
     case 'validation_errors':
-      return `The page shows errors${detail.errors?.length ? `: ${detail.errors.slice(0, 2).join(' · ')}` : ''}. Fix them, then press Continue.`;
+      return `${detail.errors?.slice(0, 2).join(' · ') || 'The form shows an error'}. Fix the highlighted questions, then select ${action}.`;
     case 'no_next_button':
       return 'No Next button found. Continue manually; run Odos again on the next page.';
     case 'manual_next':

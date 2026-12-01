@@ -16,7 +16,7 @@
 import { assertNotSubmitControl } from '../content/submitGuard';
 import { dateText, dateValuesFor, readSegmentedDate } from './dateFields';
 import { DropdownVariant, FillStatus, FillSuggestion, FormField } from '../content/adapters/types';
-import { isElementVisible, resolveIdRefs, startAddedNodeRecorder, waitForCondition } from './dom';
+import { isElementVisible, selectOptions, resolveIdRefs, startAddedNodeRecorder, waitForCondition } from './dom';
 import { MatchResult, OptionCandidate, OptionResolution, normalizeOptionText, resolveOption } from './dropdownResolver';
 
 export interface FillOutcome {
@@ -252,7 +252,7 @@ export function sameChoices(left: string[], right: string[]): boolean {
 // ---------------------------------------------------------------------------
 
 function selectCandidates(selectEl: HTMLSelectElement): OptionCandidate[] {
-  return Array.from(selectEl.options).map((opt, i) => ({ text: opt.text, value: opt.value, index: i, element: opt as unknown as HTMLElement }));
+  return selectOptions(selectEl).map((opt, i) => ({ text: opt.text, value: opt.value, index: i, element: opt as unknown as HTMLElement }));
 }
 
 /**
@@ -266,11 +266,11 @@ export function fillSelect(selectEl: HTMLSelectElement, desiredValue: string, hi
     const matches = tokens.map(token => resolveOption(candidates, token, hintCategory).selected);
     if (!matches.length || matches.some(m => !m)) return { status: 'failed', reason: 'no_option_match' };
     const indices = new Set(matches.map(m => m!.candidate.index));
-    for (const option of Array.from(selectEl.options)) option.selected = indices.has(option.index);
+    for (const option of selectOptions(selectEl)) option.selected = indices.has(option.index);
     selectEl.dispatchEvent(new Event('input', { bubbles: true }));
     selectEl.dispatchEvent(new Event('change', { bubbles: true }));
     const choices = candidates.filter(c => indices.has(c.index)).map(c => c.text.trim());
-    const actual = Array.from(selectEl.options).filter(o => o.selected).map(o => o.text.trim());
+    const actual = selectOptions(selectEl).filter(o => o.selected).map(o => o.text.trim());
     return { status: sameChoices(actual, choices) ? 'verified' : 'unverified', choices,
       value: choices.join('; '), displayed: actual.join('; '), reason: 'select_multiple' };
   }
@@ -1209,6 +1209,7 @@ export interface FieldSnapshot {
  */
 export function captureFieldSnapshot(field: FormField): FieldSnapshot {
   const el = field.element;
+  if (field.committedControl) return { displayed: field.committedControl.read(), value: (el as HTMLInputElement).value };
   if (field.dateParts) return { value: readSegmentedDate(field.dateParts), dateParts: Object.fromEntries(Object.entries(field.dateParts).map(([k, i]) => [k, i.value])) };
   switch (field.type) {
     case 'select': {
@@ -1242,6 +1243,11 @@ export function captureFieldSnapshot(field: FormField): FieldSnapshot {
  * Restores a field to its snapshot through the same mechanisms used to fill it.
  */
 export async function restoreField(field: FormField, snap: FieldSnapshot): Promise<FillOutcome> {
+  if (field.committedControl) {
+    const outcome = await field.committedControl.write(snap.displayed || '');
+    if (!snap.displayed && snap.value && field.element instanceof HTMLInputElement) typeIntoSearchInput(field.element, snap.value);
+    return outcome;
+  }
   const el = field.element;
   if (field.dateParts && snap.dateParts) {
     for (const key of ['month', 'day', 'year'] as const) {

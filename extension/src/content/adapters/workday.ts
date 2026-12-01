@@ -1,5 +1,6 @@
 import { hasApplicationConfirmation } from './confirmation';
-import { inventoryWorkdayQuestions, MANUAL_NATIVE_INPUT } from './workdayQuestions';
+import { inventoryWorkdayQuestions } from './workdayQuestions';
+import { MANUAL_NATIVE_INPUT } from './questionInventory';
 import { AtsAdapter, FormField } from './types';
 import { createNavigator } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';

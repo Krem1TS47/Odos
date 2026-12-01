@@ -281,3 +281,10 @@ export function waitForSettle(root: Node = document.body, quietMs = 400, maxMs =
     arm();
   });
 }
+
+
+/** Snapshot the native collection once; checking its live length per option is costly on large school lists. */
+export function selectOptions(select: HTMLSelectElement): HTMLOptionElement[] {
+  const options = select.options;
+  return Array.from({ length: options.length }, (_, index) => options[index]);
+}

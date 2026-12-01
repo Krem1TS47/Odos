@@ -36,6 +36,8 @@ export interface FillSuggestion {
 export type ConfidenceLevel = 'high' | 'medium' | 'low' | 'unmatched';
 
 export interface FormField {
+  /** A provider widget whose submission value differs from the visible input. */
+  committedControl?: { read(): string; write(value: string): Promise<import('../../core/filler').FillOutcome> };
   /** Identifies the logical question within a step, including its repeated record. */
   questionKey?: string;
   /** The applicant explicitly confirmed an opaque control on this rendering. */
@@ -137,6 +139,8 @@ export interface AtsAdapter {
   name: string;
   matches(url: URL, doc: Document): boolean;
   extractJob(doc: Document, url: URL): Partial<Job>;
+  /** The visible application surface, excluding unrelated forms or the listing. */
+  applicationRoot?(doc: Document): Element | null;
   discoverFields(doc: Document): FormField[];
   confirmationDetected(url: URL, doc: Document): boolean;
   detectCaptcha?(doc: Document): CaptchaDetection;

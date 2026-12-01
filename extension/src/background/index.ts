@@ -263,11 +263,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           break;
         }
 
-        case 'LOAD_REVIEW_PANEL': {
+        case 'LOAD_REVIEW_PANEL': // Content scripts still open across an extension update.
+        case 'LOAD_APPLICATION_RUNTIME': {
           const tabId = _sender.tab?.id;
           if (tabId === undefined) throw new Error('The application tab is unavailable.');
           const target = _sender.documentId ? { tabId, documentIds: [_sender.documentId] } : { tabId, frameIds: [_sender.frameId ?? 0] };
-          await chrome.scripting.executeScript({ target, files: ['review-panel.js'] });
+          const files = message.type === 'LOAD_REVIEW_PANEL' ? ['review-panel.js'] : ['application-run.js', 'review-panel.js'];
+          await chrome.scripting.executeScript({ target, files });
           sendResponse({ success: true });
           break;
         }

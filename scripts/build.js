@@ -133,9 +133,10 @@ async function runBuild() {
     }
   });
 
-  // Load the review UI only for a requested fill, in the frame that owns the application.
+  // Only the listener and submission guard are injected on page load. Fill and review run on request.
   for (const [name, entry, file] of [
     ['OdosContent', 'index.ts', 'content.js'],
+    ['OdosApplication', 'run/applicationRun.ts', 'application-run.js'],
     ['OdosReview', 'ui/panel.ts', 'review-panel.js']
   ]) {
     await build({
@@ -177,7 +178,7 @@ async function runBuild() {
   }
 
   // Step 4: Verify Content Script Performance Budget (< 50 KB gzipped)
-  for (const file of ['content.js', 'review-panel.js']) {
+  for (const file of ['content.js', 'application-run.js', 'review-panel.js']) {
     const contentPath = path.resolve(outDir, file);
     const rawBytes = fs.readFileSync(contentPath);
     const gzipped = zlib.gzipSync(rawBytes);

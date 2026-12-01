@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { LeverAdapter } from '../../extension/src/content/adapters/lever';
-import { executeAutofill } from '../../extension/src/content/autofillEngine';
+import { acceptCurrentAnswer, hasAnswer, verifyFieldCommit } from '../../extension/src/content/run/fieldValues';
+import { executeAutofill, fillFieldWithValue } from '../../extension/src/content/autofillEngine';
 import { Profile, DEFAULT_PROFILE } from '../../extension/src/core/models';
 
 describe('Lever Adapter & Autofill (Step 6)', () => {
@@ -115,5 +116,74 @@ describe('Lever Adapter & Autofill (Step 6)', () => {
 
     const confUrl = new URL('https://jobs.lever.co/palantir/ac978161/thanks');
     expect(adapter.confirmationDetected(confUrl, document)).toBe(true);
+  });
+});
+
+describe('Lever question inventory and committed controls', () => {
+  const adapter = new LeverAdapter();
+
+  it('inventories the cards in the small employer replay without including its newsletter', () => {
+    document.documentElement.innerHTML = fs.readFileSync(path.resolve(__dirname, '../fixtures/lever/review.html'), 'utf8');
+    const fields = adapter.discoverFields(document);
+    expect(adapter.applicationRoot(document)?.id).toBe('application-form');
+    expect(fields.map(f => f.label)).toEqual(expect.arrayContaining(['Full name', 'Email', 'Which workshop would you lead?', 'Which office would you visit?']));
+    expect(fields.filter(f => f.element.hasAttribute('data-test') && f.element.dataset.test === 'unrelated')).toHaveLength(0);
+    expect(fields.find(f => f.label.includes('Confirm equipment training'))).toMatchObject({ required: true, type: 'manual' });
+    expect(fields.find(f => f.element.dataset.test === 'extra')).toMatchObject({ required: true, type: 'select', isCustomQuestion: true });
+    expect(fields).toHaveLength(5);
+  });
+
+  it('verifies a structured location against the selected city JSON after picking and after remount', async () => {
+    const raw = fs.readFileSync(path.resolve(__dirname, '../fixtures/lever/lever_application.html'), 'utf8');
+    const saved = new DOMParser().parseFromString(raw, 'text/html');
+    const question = saved.querySelector('[data-qa="structured-contact-location-question"]')!;
+    document.body.innerHTML = '<form id="application-form">' + question.outerHTML + '</form>';
+    const [field] = adapter.discoverFields(document);
+    const input = field.element as HTMLInputElement;
+    const hidden = document.querySelector<HTMLInputElement>('[name="selectedLocation"]')!;
+    const results = document.querySelector('.dropdown-results')!;
+    const desired = 'London, Ontario, Canada';
+    // Public Lever retrieveLocations.js starts its request on keydown and commits on mousedown.
+    input.addEventListener('keydown', () => {
+      results.innerHTML = ['London, England, United Kingdom', desired].map(city =>
+        '<div class="dropdown-location">' + city + '</div>').join('');
+    });
+    results.addEventListener('mousedown', event => {
+      input.value = (event.target as Element).textContent!;
+      hidden.value = JSON.stringify({ name: input.value });
+      results.replaceChildren();
+    });
+    const outcome = await fillFieldWithValue(field, desired);
+    expect(outcome).toMatchObject({ status: 'verified', value: desired });
+    expect(JSON.parse(String(new FormData(input.form!).get('selectedLocation'))).name).toBe(desired);
+    expect(verifyFieldCommit({ ...field, matchedValue: desired })).toBe(true);
+    const replacement = hidden.cloneNode() as HTMLInputElement;
+    replacement.value = '';
+    hidden.replaceWith(replacement);
+    expect(verifyFieldCommit({ ...field, matchedValue: desired })).toBe(false);
+    replacement.value = JSON.stringify({ name: desired });
+    input.value = 'London';
+    expect(hasAnswer(field)).toBe(false);
+    expect(acceptCurrentAnswer(field)).toBe(false);
+    document.body.innerHTML = '<form id="application-form">' + question.outerHTML + '</form>';
+    const [replaced] = adapter.discoverFields(document);
+    (replaced.element as HTMLInputElement).value = desired;
+    expect(verifyFieldCommit({ ...replaced, matchedValue: desired })).toBe(false);
+    document.querySelector<HTMLInputElement>('[name="selectedLocation"]')!.value = JSON.stringify({ name: desired });
+    expect(verifyFieldCommit({ ...replaced, matchedValue: desired })).toBe(true);
+  });
+
+  it('respects checkbox validation on individual choices and keeps the card question separate from its options', () => {
+    document.body.innerHTML = `<form id="application-form"><li class="application-question custom-question">
+      <div class="application-label full-width multiple-select"><div class="text">Language Skill(s) (Check all that apply)<span class="required">✱</span></div></div>
+      <div class="application-field full-width required-field"><ul data-qa="checkboxes">
+        <li><label><input type="checkbox" name="cards[language][field0]" value="English" checked required><span class="application-answer-alternative">English</span></label></li>
+        <li><label><input type="checkbox" name="cards[language][field0]" value="French" required><span class="application-answer-alternative">French</span></label></li>
+      </ul></div></li></form>`;
+    const [field] = adapter.discoverFields(document);
+    expect(field).toMatchObject({ type: 'checkbox_group', label: 'Language Skill(s) (Check all that apply)', options: ['English', 'French'] });
+    expect(acceptCurrentAnswer(field)).toBe(false);
+    field.groupElements![1].required = false;
+    expect(acceptCurrentAnswer(field)).toBe(true);
   });
 });

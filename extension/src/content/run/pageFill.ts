@@ -9,7 +9,7 @@ import type { AnswerContext } from '../../core/answerPolicy';
 import { SemanticMatchFn } from '../../core/semantic/types';
 import { ResumeFile } from './messaging';
 import { documentForRole, roleForUpload } from '../../core/applicationDocuments';
-import { hasAnswer, readFieldValue, verifyFieldCommit } from './fieldValues';
+import { acceptCurrentAnswer, hasAnswer, readFieldValue, verifyFieldCommit } from './fieldValues';
 
 export interface PageFillInput {
   adapter: AtsAdapter;
@@ -29,8 +29,9 @@ export interface PageFillResult extends FillResult {
   snapshots: Map<FormField, FieldSnapshot>;
 }
 
-export function workdayIsUpdating(doc: Document): boolean {
-  const busy = doc.querySelectorAll('[aria-busy="true"],[data-automation-id="loadingIndicator"],[data-automation-id="loadingSpinner"]');
+export function formIsUpdating(root: Document | Element): boolean {
+  if (root instanceof Element && root.getAttribute('aria-busy') === 'true') return true;
+  const busy = root.querySelectorAll('[aria-busy="true"],[data-automation-id="loadingIndicator"],[data-automation-id="loadingSpinner"]');
   return Array.from(busy).some(el => isElementVisible(el));
 }
 
@@ -56,12 +57,12 @@ function assignQuestionKeys(fields: FormField[]) {
   });
 }
 
-/** Refresh live control references after Workday replaces part of the step. Reuse the
+/** Refresh live control references after the site replaces part of the step. Reuse the
  * original snapshot and expected answer only for the same logical question. */
 function inventory(page: PageFillResult, input: PageFillInput): FormField[] {
   const doc = input.doc ?? document;
   const discovered = input.adapter.discoverFields(doc);
-  if (input.adapter.id === 'workday') bindRepeatRows(discovered, input.profile);
+  if (discovered.some(f => f.repeatSection)) bindRepeatRows(discovered, input.profile);
   assignQuestionKeys(discovered);
   const priorFields = [...page.fields, ...(page.removedAnswers || [])];
   const previous = new Map(priorFields.map(f => [f.questionKey, f]));
@@ -82,7 +83,7 @@ function inventory(page: PageFillResult, input: PageFillInput): FormField[] {
     if (prior.type !== f.type) page.snapshots.delete(prior);
     // A dependent answer can replace a text input with a select, or a select with a
     // custom widget. Drop the old widget references while retaining its expected answer.
-    for (const key of ['dateParts','multiple','groupElements','groupButtons','trigger','optionSource','manualControls','manualOnlyReason','dropdownVariant','options','optionValues'] as const) {
+    for (const key of ['dateParts','multiple','groupElements','groupButtons','trigger','optionSource','committedControl','manualControls','manualOnlyReason','dropdownVariant','options','optionValues'] as const) {
       if (!(key in f)) delete prior[key];
     }
     prior.missingFromStep = false;
@@ -91,7 +92,7 @@ function inventory(page: PageFillResult, input: PageFillInput): FormField[] {
     return prior;
   });
   const present = new Set(page.fields);
-  page.removedAnswers = input.adapter.id !== 'workday' ? [] : priorFields.filter(f =>
+  page.removedAnswers = priorFields.filter(f =>
     !present.has(f) && (f.matchedValue !== undefined || f.confirmedOnForm));
   for (const f of page.removedAnswers) f.missingFromStep = true;
   return added;
@@ -134,13 +135,18 @@ function checkCommits(page: PageFillResult, input: PageFillInput) {
   }
 }
 
-/** Last synchronous read, including questions introduced while the background worker
- * was saving the continuation. This function never writes an answer. */
+/** Re-read the current controls immediately before advancing or letting the applicant submit. */
 export function checkBeforeNext(page: PageFillResult, input: PageFillInput) {
   const added = inventory(page, input);
   for (const f of added) {
     f.status = 'failed';
     f.statusReason = 'question_added';
+  }
+  for (const f of page.fields) {
+    if (!input.adapter.navigation.multiPage && f.statusReason !== 'question_added' && f.statusReason !== 'existing_answer' &&
+      (f.status === 'skipped' || f.status === 'failed') && hasAnswer(f) && !f.manualOnlyReason?.endsWith('repeat_row')) {
+      acceptCurrentAnswer(f);
+    }
   }
   checkCommits(page, input);
   summarize(page);
@@ -148,18 +154,16 @@ export function checkBeforeNext(page: PageFillResult, input: PageFillInput) {
 
 export async function refreshCurrentPage(page: PageFillResult, input: PageFillInput): Promise<void> {
   const doc = input.doc ?? document;
+  const root = () => input.adapter.applicationRoot?.(doc) || doc.body;
   for (let pass = 0; pass < 5; pass++) {
-    if (input.adapter.id === 'workday' && workdayIsUpdating(doc)) {
-      if (!await waitForCondition(() => !workdayIsUpdating(doc), 3000, 100)) break;
-    }
-    await waitForSettle(doc.body, input.adapter.id === 'workday' ? 600 : 400, 3000);
+    if (formIsUpdating(root()) && !await waitForCondition(() => !formIsUpdating(root()), 3000, 100)) break;
+    await waitForSettle(root(), 600, 3000);
     const added = inventory(page, input);
     const pending = [...added, ...page.fields.filter(f => f.statusReason === 'question_added' && !added.includes(f))];
     if (!pending.length) break;
     await executeAutofill(pending, { ...input, adapterId: input.adapter.id });
   }
-  if (input.adapter.id === 'workday') checkBeforeNext(page, input);
-  else summarize(page);
+  checkBeforeNext(page, input);
 }
 
 export async function fillCurrentPage(input: PageFillInput): Promise<PageFillResult> {
@@ -167,7 +171,7 @@ export async function fillCurrentPage(input: PageFillInput): Promise<PageFillRes
   const page = emptyPage();
   if (input.adapter.id === 'workday' && input.adapter.navigation.isFinalPage(doc)) return page;
   try {
-    await processDynamicAdditions(doc, input.profile);
+    await processDynamicAdditions(input.adapter.applicationRoot?.(doc) || doc, input.profile);
   } catch (err) {
     console.warn('[Odos] Dynamic additions error:', err);
   }

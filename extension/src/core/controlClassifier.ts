@@ -22,7 +22,7 @@
 import { isSubmitControl } from '../content/submitGuard';
 import { isWorkdayRepeatRow } from './repeatableManager';
 import { DropdownVariant, FormField, FormFieldType } from '../content/adapters/types';
-import { deepQuerySelectorAll, isElementVisible, resolveIdRefs } from './dom';
+import { deepQuerySelectorAll, isElementVisible, selectOptions, resolveIdRefs } from './dom';
 import { LabelResolutionExtras, resolveFieldLabel, questionTextFor, ownText } from './fieldMapper';
 
 export interface ClassifiedControl {
@@ -572,7 +572,7 @@ export function describeControl(control: ClassifiedControl, index: number, doc: 
   let optionValues: string[] | undefined;
   if (control.type === 'select') {
     const selectEl = el as HTMLSelectElement;
-    const all = Array.from(selectEl.options).filter((o) => o.text.trim() && !o.text.trim().startsWith('--'));
+    const all = selectOptions(selectEl).filter((o) => o.text.trim() && !o.text.trim().startsWith('--'));
     options = all.map((o) => o.text.trim());
     optionValues = all.map((o) => o.value);
   } else if (control.groupElements) {

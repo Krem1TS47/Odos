@@ -1,13 +1,13 @@
 import { FormField } from '../adapters/types';
 import { Job, Application, ResumeMetadata } from '../../core/models';
 import { CaptchaDetection } from '../captcha';
-import { DetectionResult } from '../../detect';
+import { detectAts, type DetectionResult } from '../../detect';
 import { FillOutcome } from '../../core/filler';
 import { buildDiagnostics, diagnosticsToText, logDiagnostics } from '../../core/diagnostics';
 import { PANEL_CSS } from './panel.styles';
 import { roleForUpload, documentRoleLabel, documentForRole } from '../../core/applicationDocuments';
 import { hasAnswer, readFieldValue, type ManualEdit } from '../run/fieldValues';
-import { manualStateReadable } from '../adapters/workdayQuestions';
+import { manualStateReadable } from '../adapters/questionInventory';
 import { scopeForQuestion, type AnswerContext, type AnswerScopeKind } from '../../core/answerPolicy';
 
 export type { ManualEdit };
@@ -19,6 +19,7 @@ export interface PageStatus {
   message: string;
   /** Show "Continue" (resume after the user fixed this page). */
   canContinue?: boolean;
+  recheck?: boolean;
   /** Advancing right now. */
   working?: boolean;
 }
@@ -82,7 +83,7 @@ export class ReviewPanelController {
   }
 
   constructor(options: ReviewPanelOptions) {
-    this.options = options;
+    this.options = { ...options, detection: options.detection ?? detectAts(window.location.href, document) };
   }
 
   render(): void {
@@ -107,6 +108,37 @@ export class ReviewPanelController {
 
     this.updateUI();
     document.body.appendChild(this.host);
+  }
+
+  /** A site rerender can reveal another question while the applicant is composing an
+   * answer in the panel. Keep unfinished text and selection attached to its question. */
+  refreshReview(filled: FormField[], empty: FormField[], status: PageStatus): void {
+    const rows = () => Array.from(this.shadow?.querySelectorAll<HTMLElement>('.inline-answer') || []).map(box => ({
+      field: (box.dataset.type === 'filled' ? this.options.filledFields : this.options.emptyFields)[Number(box.dataset.index)],
+      controls: Array.from(box.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,textarea,select'))
+    }));
+    const drafts = new Map(rows().map(({ field, controls }) => [field, controls.map(control => ({
+      value: control.value,
+      selected: control instanceof HTMLSelectElement ? Array.from(control.selectedOptions, o => o.value) : undefined,
+      focused: control === this.shadow?.activeElement,
+      start: control instanceof HTMLTextAreaElement || control instanceof HTMLInputElement ? control.selectionStart : null,
+      end: control instanceof HTMLTextAreaElement || control instanceof HTMLInputElement ? control.selectionEnd : null
+    }))]));
+    this.options.filledFields = filled;
+    this.options.emptyFields = empty;
+    this.options.pageStatus = status;
+    this.updateUI();
+    for (const { field, controls } of rows()) controls.forEach((control, index) => {
+      const draft = drafts.get(field)?.[index];
+      if (!draft) return;
+      if (control instanceof HTMLSelectElement && draft.selected) {
+        for (const option of control.options) option.selected = draft.selected.includes(option.value);
+      } else control.value = draft.value;
+      if (draft.focused) {
+        control.focus({ preventScroll: true });
+        if (draft.start !== null && draft.end !== null && !(control instanceof HTMLSelectElement)) control.setSelectionRange(draft.start, draft.end);
+      }
+    });
   }
 
   private updateUI(): void {
@@ -360,7 +392,7 @@ export class ReviewPanelController {
       continueBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
         continueBtn.disabled = true;
-        continueBtn.textContent = 'Continuing…';
+        continueBtn.textContent = this.options.pageStatus?.recheck ? 'Checking…' : 'Continuing…';
         this.options.onContinue?.();
       });
 
@@ -518,9 +550,9 @@ export class ReviewPanelController {
     const title = st.title ? ` · ${escapeHtml(st.title)}` : '';
     return `
       <div class="page-status ${st.working ? 'page-status-working' : ''}">
-        <div class="page-status-head">Page ${st.pageNumber}${title}</div>
+        <div class="page-status-head">${st.recheck ? 'Application review' : `Page ${st.pageNumber}${title}`}</div>
         <div class="page-status-msg">${escapeHtml(st.message)}</div>
-        ${st.canContinue && this.options.onContinue ? '<button type="button" id="btn-continue" class="btn-continue">Continue</button>' : ''}
+        ${st.canContinue && this.options.onContinue ? '<button type="button" id="btn-continue" class="btn-continue">'+ (st.recheck ? 'Recheck answers' : 'Continue') + '</button>' : ''}
       </div>`;
   }
 
@@ -580,7 +612,7 @@ export class ReviewPanelController {
 
     let meta: string;
     if (f.missingFromStep) {
-      meta = 'Workday removed this question before the step was saved. Check that it no longer applies.';
+      meta = escapeHtml(this.options.atsName || 'The form') + ' removed this question before the step was saved. Check that it no longer applies.';
     } else if (f.statusReason === 'document_mismatch') {
       meta = 'The form shows ' + escapeHtml(current) + '. Choose ' + escapeHtml(f.documentFileName) + ' or change the document selection.';
     } else if (f.statusReason === 'review_draft') {

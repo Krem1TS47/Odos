@@ -16,20 +16,21 @@ import { AtsAdapter, FormField } from '../adapters/types';
 import { findMatchingAdapter } from '../adapters';
 import { attachApplicationDocument, fillFieldWithValue } from '../autofillEngine';
 import type { ReviewPanelController, PageStatus } from '../ui/panel';
-import { detectAts } from '../../detect';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
 import { resolveDictionaryHint } from '../../core/fieldSchema';
 import { isElementVisible, waitForSettle } from '../../core/dom';
 import { documentForRole, roleForUpload } from '../../core/applicationDocuments';
 import { scopeForKind, scopeForQuestion, type AnswerContext } from '../../core/answerPolicy';
-import { manualStateReadable } from '../adapters/workdayQuestions';
+import { manualStateReadable } from '../adapters/questionInventory';
 import { BUILD_ID } from '../../core/buildInfo';
+import { isSameJobUrl } from '../../core/dedupe';
 import { Application, DocumentRole, Job } from '../../core/models';
 import { clickAdvanceButton, controlText, describeStop, isSafeToAdvance, NEXT_TEXT, StopReason, waitForPageChange } from '../../core/navigation';
 import { isSubmitControl } from '../submitGuard';
-import { checkBeforeNext, fillCurrentPage, refreshCurrentPage, workdayIsUpdating, PageFillResult } from './pageFill';
+import { checkBeforeNext, fillCurrentPage, refreshCurrentPage, formIsUpdating, PageFillResult } from './pageFill';
 import { acceptCurrentAnswer, collectManualEdits, hasAnswer, hasPartialAnswer, isValidAnswer, readFieldValue, verifyFieldCommit, ManualEdit, snapshotAnswers } from './fieldValues';
+import { watchApplicationReview } from './singlePageReview';
 import { attachLearningListeners } from './learning';
 import {
   armContinuation,
@@ -73,19 +74,19 @@ export function decideNextStep(
   doc: Document = document
 ): Decision {
   const nav = adapter.navigation;
-  if (!nav.multiPage) return { action: 'stop', reason: 'single_page', message: describeStop('single_page') };
-  if (nav.isFinalPage(doc)) return { action: 'stop', reason: 'review_page', message: describeStop('review_page') };
-  if (!opts.autoAdvance && adapter.id !== 'workday') return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
-  if (adapter.id === 'workday' && workdayIsUpdating(doc)) {
-    return { action: 'stop', reason: 'review_fields', message: 'Workday is still updating this step. Wait for it to finish, then press Continue.' };
+  if (nav.multiPage && nav.isFinalPage(doc)) return { action: 'stop', reason: 'review_page', message: describeStop('review_page') };
+  if (nav.multiPage && !opts.autoAdvance && adapter.id !== 'workday') return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
+  if (formIsUpdating(adapter.applicationRoot?.(doc) || doc)) {
+    return { action: 'stop', reason: 'review_fields', message: 'The form is updating. Check the answers again when it finishes.' };
   }
 
   const active = page.fill.fields.filter(f => f.element.isConnected && !f.element.matches(':disabled') && (f.type === 'file' || isElementVisible(f.element)));
   const unanswered = active.filter(f => f.required && !f.confirmedOnForm && (!hasAnswer(f) || !isValidAnswer(f)));
-  if (unanswered.length > 0) return { action: 'stop', reason: 'needs_input', message: describeStop('needs_input', { required: unanswered.length }) };
+  const recheck = !nav.multiPage;
+  if (unanswered.length > 0) return { action: 'stop', reason: 'needs_input', message: describeStop('needs_input', { required: unanswered.length, recheck }) };
 
-  const errors = nav.validationErrors(doc);
-  if (errors.length > 0) return { action: 'stop', reason: 'validation_errors', message: describeStop('validation_errors', { errors }) };
+  const errors = nav.validationErrors(doc, adapter.applicationRoot?.(doc) || undefined);
+  if (errors.length > 0) return { action: 'stop', reason: 'validation_errors', message: describeStop('validation_errors', { errors, recheck }) };
   const needsReview = (f: FormField) => {
     if (f.confirmedOnForm) return false;
     if (f.status === 'unverified' || f.statusReason === 'question_added' || hasPartialAnswer(f) || (hasAnswer(f) && !isValidAnswer(f))) return true;
@@ -93,9 +94,10 @@ export function decideNextStep(
     if (hasAnswer(f) || opts.reviewed?.has(f)) return false;
     return f.status === 'failed' || f.status === 'skipped';
   };
-  if (adapter.id === 'workday' && (active.some(needsReview) || page.fill.removedAnswers?.some(f => !f.removalReviewed))) {
-    return { action: 'stop', reason: 'review_fields', message: describeStop('review_fields') };
+  if ((adapter.id === 'workday' || !nav.multiPage) && (active.some(needsReview) || page.fill.removedAnswers?.some(f => !f.removalReviewed))) {
+    return { action: 'stop', reason: 'review_fields', message: describeStop('review_fields', { recheck }) };
   }
+  if (!nav.multiPage) return { action: 'stop', reason: 'single_page', message: describeStop('single_page') };
   if (!opts.autoAdvance) return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
 
   const next = nav.findNextButton(doc);
@@ -134,6 +136,8 @@ export class ApplicationRun {
   private lastStop: Decision | null = null;
   private stopManualNext?: () => void;
   private stopWatchingEdits?: () => void;
+  private stopSinglePageReview?: () => void;
+  private displayedReview = '';
   private clickingNext = false;
   private stopBusyGuard?: () => void;
 
@@ -153,7 +157,7 @@ export class ApplicationRun {
   async start(continuation?: RunContinuation): Promise<string> {
     const url = new URL(window.location.href);
     const adapter = findMatchingAdapter(url, document);
-    if (!adapter) throw new Error('No supported ATS form detected on this page.');
+    if (!adapter || (adapter.applicationRoot && !adapter.applicationRoot(document))) throw new Error('No supported ATS form detected on this page.');
     this.adapter = adapter;
     this.data = await getPageData();
 
@@ -182,6 +186,13 @@ export class ApplicationRun {
       this.isDuplicate = logged.isDuplicate;
     }
 
+    if (!this.adapter.navigation.multiPage && this.adapter.applicationRoot) {
+      this.stopSinglePageReview = watchApplicationReview(
+        () => location.href === url.href || isSameJobUrl(url.href, location.href) ? this.adapter.applicationRoot!(document) : null,
+        form => this.currentPage?.fill.fields.some(f => form.contains(f.element)) ?? false,
+        submitting => this.checkSinglePage(submitting)
+      );
+    }
     if (this.adapter.id !== 'workday') {
       const roles: DocumentRole[] = ['resume', 'cover_letter', 'other'];
       await Promise.all(roles.map(role => this.loadDocument(role)));
@@ -230,6 +241,7 @@ export class ApplicationRun {
     this.stopManualNext?.();
     this.stopWatchingEdits?.();
     this.stopBusyGuard?.();
+    this.stopSinglePageReview?.();
     this.stopLearning?.();
     disarmContinuation();
   }
@@ -247,7 +259,7 @@ export class ApplicationRun {
         if (this.cancelled) return this.stoppedMessage();
 
         if (fill || !this.currentPage) await this.fillPage();
-        else if (this.adapter.id === 'workday') {
+        else if (this.adapter.id === 'workday' || !this.adapter.navigation.multiPage) {
           const page = this.currentPage;
           for (const f of page.fill.fields) {
             if (f.status !== 'failed' && f.status !== 'skipped') continue;
@@ -349,6 +361,27 @@ export class ApplicationRun {
     return decideNextStep(this.adapter, page, { autoAdvance: true, pageLimitReached: false, reviewed: this.optionalReviewed });
   }
 
+  private reviewState(page: PageRecord, decision: Decision): string {
+    return JSON.stringify([decision.reason, decision.message, ...[...page.fill.fields, ...(page.fill.removedAnswers || [])].map(f =>
+      [f.questionKey, f.required, f.status, f.statusReason, f.confirmedOnForm, f.missingFromStep, f.removalReviewed,
+       f.matchedValue, f.status === 'unverified' ? readFieldValue(f) : null])]);
+  }
+
+  private checkSinglePage(submitting: boolean): boolean {
+    if (this.cancelled || this.submissionRecorded) return true;
+    const page = this.currentPage;
+    if (!page || this.running || this.recordingSubmission) return false;
+    const decision = this.checkNavigation(page);
+    const state = this.reviewState(page, decision);
+    if (state !== this.displayedReview || (submitting && decision.reason !== 'single_page')) {
+      this.lastStop = decision;
+      this.displayedReview = state;
+      this.panel?.refreshReview(page.fill.filledFields, page.fill.emptyFields, this.pageStatus(page, decision));
+      this.listenForAnswers(page);
+    }
+    return decision.reason === 'single_page';
+  }
+
   private async waitForNextPage(before: string): Promise<boolean> {
     const changed = await waitForPageChange(this.adapter.navigation, document, before, PAGE_CHANGE_TIMEOUT_MS);
     disarmContinuation();
@@ -370,27 +403,20 @@ export class ApplicationRun {
   private renderPanel(decision: Decision): void {
     const page = this.currentPage;
     if (!page) return;
-    const detection = detectAts(window.location.href, document);
     const captcha = this.adapter.detectCaptcha ? this.adapter.detectCaptcha(document) : detectPageCaptcha(document);
-    const status: PageStatus = {
-      pageNumber: page.index,
-      title: page.title,
-      message: decision.message,
-      canContinue: ['needs_input', 'review_fields', 'validation_errors', 'did_not_advance', 'page_limit'].includes(decision.reason || ''),
-      working: false
-    };
+    const status = this.pageStatus(page, decision);
+    if (!this.adapter.navigation.multiPage) this.displayedReview = this.reviewState(page, decision);
 
     this.panel?.destroy();
     this.panel = new this.Panel({
       job: this.job,
       application: this.application,
-      detection,
       atsName: this.adapter.name,
       filledFields: page.fill.filledFields,
       emptyFields: page.fill.emptyFields,
       captcha,
       isDuplicate: this.isDuplicate,
-      pageStatus: this.adapter.navigation.multiPage ? status : undefined,
+      pageStatus: status,
       onContinue: status.canContinue ? () => void this.resume() : undefined,
       onConfirmSubmitted: () => this.markSubmitted(false),
       onUndoPrefill: () => this.undoCurrentPage(),
@@ -429,11 +455,26 @@ export class ApplicationRun {
     });
     this.panel.render();
     this.stopWatchingEdits?.();
-    if (this.adapter.id === 'workday') this.watchApplicantEdits(page);
-    this.stopLearning?.();
+    this.watchApplicantEdits(page);
     this.stopManualNext?.();
     if (this.adapter.id === 'workday' && (status.canContinue || decision.reason === 'manual_next' || decision.reason === 'auto_advance_off')) this.watchManualNext(page);
 
+    this.listenForAnswers(page);
+  }
+
+  private pageStatus(page: PageRecord, decision: Decision): PageStatus {
+    return {
+      pageNumber: page.index,
+      title: page.title,
+      message: decision.message,
+      recheck: !this.adapter.navigation.multiPage,
+      canContinue: !this.adapter.navigation.multiPage || ['needs_input', 'review_fields', 'validation_errors', 'did_not_advance', 'page_limit'].includes(decision.reason || ''),
+      working: false
+    };
+  }
+
+  private listenForAnswers(page: PageRecord): void {
+    this.stopLearning?.();
     this.stopLearning = attachLearningListeners(
       [...page.fill.emptyFields, ...page.fill.filledFields.filter((f) => f.status === 'unverified')],
       (field, value) => this.panel?.proposeAnswer(field, value)
@@ -556,6 +597,7 @@ export class ApplicationRun {
   private async undoCurrentPage(): Promise<void> {
     const page = this.currentPage;
     if (!page) return;
+    this.cancel();
     for (const f of page.fill.filledFields) {
       if (f.source === 'existing' || f.statusReason === 'manual_answer_confirmed' || f.confirmedOnForm || !verifyFieldCommit(f)) continue;
       const snap = page.fill.snapshots.get(f);

@@ -2,7 +2,7 @@ import { FormField } from '../adapters/types';
 import { answerTokens, FieldSnapshot, isButtonPressed, parseBooleanAnswer, pillTexts, readDisplayedValue, sameChoices } from '../../core/filler';
 import { normalizeOptionText } from '../../core/dropdownResolver';
 import { readSegmentedDate } from '../../core/dateFields';
-import { readManualControl } from '../adapters/workdayQuestions';
+import { readManualControl } from '../adapters/questionInventory';
 
 export interface ManualEdit {
   field: FormField;
@@ -15,6 +15,7 @@ export interface ManualEdit {
  */
 export function readFieldValue(field: FormField): string {
   const el = field.element;
+  if (field.committedControl) return field.committedControl.read();
   if (field.dateParts) return readSegmentedDate(field.dateParts);
   if (field.type === 'manual') return readManualControl(field);
   switch (field.type) {
@@ -77,6 +78,7 @@ export function hasPartialAnswer(field: FormField): boolean {
 export function isValidAnswer(field: FormField): boolean {
   const el = field.element;
   if (el.getAttribute('aria-invalid') === 'true') return false;
+  if (field.groupElements?.some(input => !input.validity.valid || input.getAttribute('aria-invalid') === 'true')) return false;
   if (field.dateParts && Object.values(field.dateParts).some(i => !i.validity.valid || i.getAttribute('aria-invalid') === 'true')) return false;
   if (field.multiple || field.type === 'checkbox_group') {
     const choices = readChoices(field);

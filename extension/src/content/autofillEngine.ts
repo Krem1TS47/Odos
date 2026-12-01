@@ -267,6 +267,7 @@ export async function fillFieldWithValue(field: FormField, value: string, hintCa
 
 async function writeFieldValue(field: FormField, value: string, hintCategory?: string): Promise<FillOutcome> {
   const el = field.element;
+  if (field.committedControl) return field.committedControl.write(value);
   if (field.dateParts || el.matches('input[type="date"], input[type="month"]')) return fillDate(field, value);
   switch (field.type) {
     case 'combobox':

@@ -145,7 +145,13 @@ On step-by-step applications (Workday, and wizards on other sites), Odos fills a
 | The Next button submits the page to the server | Click Next yourself. Odos fills the next page automatically when it loads |
 | Page limit reached | **Continue** to keep going |
 
-Greenhouse, Lever and Ashby applications are a single page, so Odos stops after filling. Turn automatic page advance off, or change the page limit, in **Dashboard → Settings → Multi-page applications**. Closing the panel stops a run.
+Turn automatic page advance off, or change the page limit, in **Dashboard → Settings → Multi-page applications**. Closing the panel stops a run.
+
+### Greenhouse, Lever and Ashby
+
+On these single-page applications, **Needs Review** lists unfamiliar questions, including questions that appear after you choose an answer. If the employer changes an answer, the panel shows what Odos intended and what the form now contains. Correct it on the form or choose **Use the current answer**. For a widget whose answer Odos cannot read, check the selection on the employer's form and confirm that question in the panel.
+
+Select **Recheck answers** after reviewing the questions. You can leave optional questions blank. When you click the employer's **Submit** button with review active, Odos reads the form again. If an answer changed or a required question appeared, the panel identifies what needs attention before you try again.
 
 Embedded forms (a company careers page with a Greenhouse or Lever form inside an iframe) are handled: only the frame that holds the form is filled.
 
@@ -235,6 +241,8 @@ Content scripts load automatically on Greenhouse, Lever, Ashby and Workday hosts
 ```bash
 npm run typecheck   # TypeScript
 npm test            # unit tests (vitest + jsdom), including behavioural simulations of react-select and Workday prompts
+npx playwright install chromium  # once, for the application browser tests
+npm run test:e2e:applications     # build and test Greenhouse, Lever and Ashby in Chromium with local employer fixtures
 npm run build       # writes extension/dist and prints the build id
 npm run scan -- <saved.html> [url]   # dry-run Odos on a saved real page
 ```

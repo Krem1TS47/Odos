@@ -74,7 +74,7 @@ export const REPEATABLE_CONFIGS: RepeatableSectionConfig[] = [
 /**
  * Finds an "Add" button for a given section type using selectors or button text heuristics.
  */
-export function findAddButton(doc: Document, config: RepeatableSectionConfig): HTMLButtonElement | HTMLElement | null {
+export function findAddButton(doc: ParentNode, config: RepeatableSectionConfig): HTMLButtonElement | HTMLElement | null {
   // 1. Selector match
   const directBtn = doc.querySelector<HTMLElement>(config.addButtonSelector);
   if (directBtn) {
@@ -143,7 +143,7 @@ export function nearestHeadingMatches(btn: Element, type: RepeatableSectionConfi
 /**
  * Counts currently existing item entries for a section in the document.
  */
-export function countExistingItems(doc: Document, config: RepeatableSectionConfig): number {
+export function countExistingItems(doc: ParentNode, config: RepeatableSectionConfig): number {
   const container = doc.querySelector(config.containerSelector);
   if (!container) return 0;
 
@@ -161,7 +161,7 @@ export function isWorkdayRepeatRow(el: Element): boolean {
 /**
  * True when the section container exists, so row counts are meaningful.
  */
-export function isSectionCountable(doc: Document, config: RepeatableSectionConfig): boolean {
+export function isSectionCountable(doc: ParentNode, config: RepeatableSectionConfig): boolean {
   return doc.querySelector(config.containerSelector) !== null;
 }
 
@@ -170,7 +170,7 @@ export function isSectionCountable(doc: Document, config: RepeatableSectionConfi
  * Safely clicks Add button with framework events and waits for DOM insertion.
  */
 export async function triggerAdditionsForSection(
-  doc: Document,
+  doc: ParentNode,
   config: RepeatableSectionConfig,
   targetCount: number
 ): Promise<number> {
@@ -213,7 +213,7 @@ export async function triggerAdditionsForSection(
  * based on user's profile contents (education, experience, websites).
  */
 export async function processDynamicAdditions(
-  doc: Document,
+  doc: ParentNode,
   profile: Profile
 ): Promise<{ addedEducation: number; addedExperience: number; addedWebsites: number }> {
   let addedEducation = 0;

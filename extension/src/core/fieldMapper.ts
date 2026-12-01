@@ -81,6 +81,7 @@ const NOISE_SELECTOR = [
   '[class*="default-label"]',
   '[class*="filename"]',
   '[aria-live]',
+  '[aria-hidden="true"]',
   '[role="alert"]',
   'svg',
   'button',
@@ -118,7 +119,8 @@ export function ownText(el: Element | null | undefined): string {
   const clone = target.cloneNode(true) as Element;
   clone.querySelectorAll(NOISE_SELECTOR).forEach((n) => {
     // Keep the "*" signal from required markers so callers can derive `required`.
-    if (n.matches('.required, [class*="asterisk"], [class*="required-mark"]')) {
+    if (n.matches('.required, [class*="asterisk"], [class*="required-mark"]') ||
+        (n.getAttribute('aria-hidden') === 'true' && /^[*✱＊]$/.test(n.textContent?.trim() || ''))) {
       n.replaceWith(clone.ownerDocument!.createTextNode(' *'));
     } else {
       n.remove();

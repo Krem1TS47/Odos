@@ -19,6 +19,9 @@ export function looksLikeApplicationForm(doc: Document): boolean {
       visibleMatch('[data-automation-id="pageFooterNextButton"], [data-automation-id="bottom-navigation-next-button"]') &&
       visibleMatch('[data-automation-id^="formField-"], [data-automation-id="progressBarActiveStep"], [aria-current="step"]')) return true;
   if (hostsEmbeddedAtsForm(doc) && doc.querySelectorAll('input:not([type="hidden"]), select, textarea').length < 6) return false;
+  const applications = doc.querySelectorAll('form#application_form,form#apply_form,form#application-form,form.application--form,.ashby-application-form-container');
+  if (Array.from(applications).some(form => isElementVisible(form) && !form.closest('[inert]') &&
+    form.querySelector('input:not([type="hidden"]),textarea,select,fieldset,[role="checkbox"],[role="group"],[data-field-path],label'))) return true;
   const visible = Array.from(
     doc.querySelectorAll<HTMLElement>('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="search"]), select, textarea, [role="combobox"]')
   ).filter(el => !el.closest('[inert],:disabled,[aria-disabled="true"]') && isElementVisible(el));

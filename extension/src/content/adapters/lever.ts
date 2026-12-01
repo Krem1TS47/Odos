@@ -4,6 +4,8 @@ import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';
 
 import { Job } from '../../core/models';
+import { inventoryQuestions, MANUAL_NATIVE_INPUT } from './questionInventory';
+import { configureLeverLocation } from './leverLocation';
 import { detectPageCaptcha, CaptchaDetection } from '../captcha';
 
 export class LeverAdapter implements AtsAdapter {
@@ -14,8 +16,7 @@ export class LeverAdapter implements AtsAdapter {
 
   matches(url: URL, doc: Document): boolean {
     const isDomain =
-      url.hostname.includes('jobs.lever.co') ||
-      url.hostname.includes('jobs.eu.lever.co');
+      url.hostname === 'jobs.lever.co' || url.hostname === 'jobs.eu.lever.co';
 
     if (isDomain) return true;
 
@@ -34,7 +35,7 @@ export class LeverAdapter implements AtsAdapter {
     // 1. Company
     let company = '';
     const companyEl = doc.querySelector(
-      '.main-header-logo img, .company-name, .posting-headline h2, [data-qa="company-name"]'
+      '.main-header-logo img, .company-name, [data-qa="company-name"]'
     );
     if (companyEl instanceof HTMLImageElement && companyEl.alt) {
       company = companyEl.alt.replace(/ logo$/i, '').trim();
@@ -96,12 +97,15 @@ export class LeverAdapter implements AtsAdapter {
     };
   }
 
-  discoverFields(doc: Document): FormField[] {
-    const form =
-      doc.querySelector('form#application-form') ||
-      doc.querySelector('.application-form') ||
-      doc.querySelector('form');
+  applicationRoot(doc: Document): Element | null {
+    const section = doc.querySelector('.application-form');
+    return doc.querySelector('form#application-form') ||
+      doc.querySelector('[name^="cards["],[name="urls[LinkedIn]"],[data-qa="input-resume"]')?.closest('form') ||
+      section?.closest('form') || section;
+  }
 
+  discoverFields(doc: Document): FormField[] {
+    const form = this.applicationRoot(doc);
     if (!form) return [];
 
     const friendly: Record<string, string> = {
@@ -118,8 +122,9 @@ export class LeverAdapter implements AtsAdapter {
       resume: 'Resume/CV'
     };
 
-    const controls = collectControls(form, doc);
-    return controls.map((control, index) => {
+    const groups = '.application-question,.card-field,.application-additional';
+    const controls = collectControls(form, doc, { includeElement: el => !el.matches(MANUAL_NATIVE_INPUT) });
+    const fields = controls.map((control, index) => {
       const field = describeControl(control, index, doc, {
         idPrefix: 'lever_field',
         labelExtras: {
@@ -134,8 +139,10 @@ export class LeverAdapter implements AtsAdapter {
         isRequired: (c) => Boolean(c.element.closest('.application-question, .card-field')?.querySelector('.required, [data-qa="required"]'))
       });
       field.isCustomQuestion = field.name.startsWith('cards[') || field.name.startsWith('custom_');
+      configureLeverLocation(field);
       return field;
     });
+    return [...fields, ...inventoryQuestions(form, fields, { groups, prompts: '.application-label,.card-field-name', required: '.required,.required-field,[data-qa="required"]' })];
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {

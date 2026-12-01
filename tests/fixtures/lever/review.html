@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Example Labs - Software Engineer</title></head>
+<body>
+  <header><a class="main-header-logo"><img alt="Example Labs logo"></a></header>
+  <div class="posting-headline"><h2>Software Engineer</h2><span class="posting-category location">Boston, MA</span></div>
+  <form><label>Newsletter email <input data-test="unrelated" type="email" name="newsletter"></label></form>
+  <form id="application-form" enctype="multipart/form-data">
+    <div class="section page-centered application-form">
+      <h4>Submit your application</h4>
+      <ul>
+        <li class="application-question"><label><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input data-test="name" name="name" required></div></label></li>
+        <li class="application-question"><label><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input data-test="email" type="email" name="email" required></div></label></li>
+        <li class="application-question custom-question"><div>
+          <div class="application-label full-width text"><div class="text">Which workshop would you lead?<span class="required">✱</span></div></div>
+          <div class="application-field full-width required-field"><input data-test="unknown" class="card-field-input" name="cards[custom][field0]" required></div>
+        </div></li>
+        <li class="application-question custom-question"><div>
+          <div class="application-label full-width dropdown"><div class="text">Which office would you visit?<span class="required">✱</span></div></div>
+          <div class="application-field full-width required-field"><div class="application-dropdown"><select data-test="extra" name="cards[custom][field1]" required><option value="">Select an option</option><option>Seattle</option><option>Boston</option></select></div></div>
+        </div></li>
+        <li class="application-question custom-question"><div>
+          <div class="application-label full-width"><div class="text" id="training">Confirm equipment training<span class="required">✱</span></div></div>
+          <div class="application-field full-width required-field"><div role="checkbox" data-test="consent" aria-labelledby="training" aria-required="true" aria-checked="false" tabindex="0"></div></div>
+        </div></li>
+      </ul>
+      <button data-test="submit" type="submit">Submit application</button>
+    </div>
+  </form>
+  <script>
+    document.querySelector('[data-test="consent"]').addEventListener('click', function () {
+      this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'));
+    });
+  </script>
+</body>
+</html>
