@@ -41,6 +41,9 @@ export interface FormField {
   type: FormFieldType;
   element: HTMLElement;
   required: boolean;
+  /** Workday renders a single date as separate numeric inputs. */
+  dateParts?: Partial<Record<'year' | 'month' | 'day', HTMLInputElement>>;
+  multiple?: boolean;
   /** Visible option texts for select/combobox/radio_group/checkbox_group. */
   options?: string[];
   /** Option values aligned with `options` (radio/checkbox groups, native selects). */

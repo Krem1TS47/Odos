@@ -1,6 +1,24 @@
 # Autofill research: how Simplify, Jobright and open-source fillers work, and where Odos stands
 
-Last updated 2026-11-03. Sources are listed at the end. Simplify and Jobright are closed source, so their behaviour comes from their help centres, third-party reviews, and an open-source reconstruction of Jobright's extension. Treat claims about their internals as reconstructions, not confirmed implementation details.
+Last updated 2026-11-30. Sources are listed at the end. Simplify and Jobright are closed source, so their behaviour comes from their help centres, third-party reviews, and an open-source reconstruction of Jobright's extension. Treat claims about their internals as reconstructions, not confirmed implementation details.
+
+## Workday external candidate pages, checked November 30, 2026
+
+UVA and Kean show the following sequence for external applicants. The employer chooses which questions and documents to require. The examples below describe their guides. [UVA applicant walkthrough, page 5](https://hr.virginia.edu/sites/default/files/PDFs/Workday/REC-Applicant%20Process%20External.pdf#page=5) · [Kean applicant walkthrough](https://www.kean.edu/media/wd-applying-job-external-candidate)
+
+| Step | Typical questions and controls shown in the guides |
+| --- | --- |
+| Quick Apply | Upload a résumé or CV for Workday to parse. The applicant can correct the resulting entries on later pages. |
+| My Information | How did you find the opening? Have you worked here before? Enter your legal name, preferred name if applicable, country, address and contact information. |
+| My Experience | Enter each employer, position and dates worked. Education, certifications, a portfolio link and supporting documents can also appear here. |
+| Application Questions | The employer supplies the questions. Kean’s example asks about a state-issued commercial driving licence and previous employment or education under another name. Each uses a single-choice dropdown. |
+| Voluntary Disclosures | Demographic choices and an acknowledgement of the employer’s terms may share a page. Required markers matter individually. |
+| Self Identify | The applicant can choose a disability self-identification response. A saved preference and a decision to leave a voluntary field blank are distinct. |
+| Review | Inspect the accumulated answers and attachments. The applicant submits the application. |
+
+Nasdaq’s public page identified the Denver data engineering internship. The application route returned a security check in a fresh browser. Its questionnaire and required fields could not be verified. [Nasdaq internship posting](https://nasdaq.wd1.myworkdayjobs.com/Global_External_Site/job/Denver-18-Street/Data-Engineering-Intern---2027-Summer-Internship_R0027379)
+
+The local Workday wizard exercises the six steps from My Information through Review with fictional answers. It records values as each page advances so tests can check the employer-side selection, including multiple values and separate date inputs. The Chromium run also checked a manual résumé attachment and a full page reload where the next two-field screen appeared after a delay. Odos resumed the same application record. Searchable Workday prompts also have separate tests for delayed results, committed selections and retries.
 
 ## What the leading tools do
 

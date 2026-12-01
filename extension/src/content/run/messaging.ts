@@ -27,6 +27,7 @@ export interface RunContinuation {
   pageIndex: number;
   adapterId: string;
   submittedSoFar: Record<string, string>;
+  sourceUrl?: string;
 }
 
 async function send<T = any>(message: Record<string, unknown>): Promise<{ success: boolean; data?: T; error?: string }> {
@@ -105,8 +106,8 @@ export async function semanticMatch(request: SemanticRequest): Promise<SemanticD
 }
 
 /** Ask the background to resume this run on the next page load of this tab (60 s window). */
-export function armContinuation(continuation: RunContinuation): void {
-  void send({ type: 'ARM_CONTINUATION', continuation });
+export async function armContinuation(continuation: RunContinuation): Promise<void> {
+  await send({ type: 'ARM_CONTINUATION', continuation });
 }
 
 export function disarmContinuation(): void {

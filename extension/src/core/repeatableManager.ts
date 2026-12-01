@@ -13,7 +13,7 @@ import { Profile } from './models';
 import { waitForCondition } from './dom';
 
 /** Upper bound for a row to appear after clicking Add. */
-export const ADD_ROW_WAIT_MS = 150;
+export const ADD_ROW_WAIT_MS = 1000;
 
 export interface RepeatableSectionConfig {
   type: 'education' | 'experience' | 'website';
@@ -28,21 +28,21 @@ export const REPEATABLE_CONFIGS: RepeatableSectionConfig[] = [
   {
     type: 'education',
     containerSelector: '[data-automation-id="educationSection"]',
-    itemSelector: '[data-automation-id="education-item"], [data-automation-id="educationSection"] [data-automation-id*="item"]',
+    itemSelector: '[data-automation-id^="education-"]',
     addButtonSelector: '[data-automation-id="educationSection"] button[data-automation-id="Add"], button[data-automation-id="addEducation"]',
     textRegex: /add\s*(another)?\s*(education|school)/i
   },
   {
     type: 'experience',
     containerSelector: '[data-automation-id="workExperienceSection"]',
-    itemSelector: '[data-automation-id="workExperience-item"], [data-automation-id="workExperienceSection"] [data-automation-id*="item"]',
+    itemSelector: '[data-automation-id^="workExperience-"]',
     addButtonSelector: '[data-automation-id="workExperienceSection"] button[data-automation-id="Add"], button[data-automation-id="addWorkExperience"]',
     textRegex: /add\s*(another)?\s*(work\s*experience|experience|job|employment)/i
   },
   {
     type: 'website',
     containerSelector: '[data-automation-id="websiteSection"], [data-automation-id="websitesSection"]',
-    itemSelector: '[data-automation-id="website-item"], [data-automation-id="websiteSection"] [data-automation-id*="item"]',
+    itemSelector: '[data-automation-id^="website-"]',
     addButtonSelector: '[data-automation-id="websiteSection"] button[data-automation-id="Add"], button[data-automation-id="addWebsite"]',
     textRegex: /add\s*(another)?\s*(website|url|link)/i
   },
@@ -147,8 +147,15 @@ export function countExistingItems(doc: Document, config: RepeatableSectionConfi
   const container = doc.querySelector(config.containerSelector);
   if (!container) return 0;
 
-  const items = container.querySelectorAll(config.itemSelector);
+  const items = Array.from(container.querySelectorAll(config.itemSelector));
+  if (config.containerSelector.startsWith('[data-automation-id')) {
+    return items.filter(isWorkdayRepeatRow).length;
+  }
   return items.length;
+}
+
+export function isWorkdayRepeatRow(el: Element): boolean {
+  return /^(education|workExperience|website)-(item|\d+)$/.test(el.getAttribute('data-automation-id') || '');
 }
 
 /**

@@ -41,6 +41,8 @@ import {
   fillCheckbox,
   fillCheckboxGroup,
   fillCombobox,
+  fillMultipleCombobox,
+  fillDate,
   fillButtonGroup,
   fillFileInput,
   fillRadioGroup,
@@ -100,10 +102,11 @@ export function sectionCanonical(field: FormField): CanonicalField | undefined {
   }
   if (field.repeatSection === 'experience') {
     if (/company|employer|organization|organisation/.test(l)) return 'experience_company';
+    if (/description|responsibilit|summary|duties|accomplish/.test(l)) return 'experience_summary';
+    if (/currently work|current (job|position)/.test(l) && field.type === 'checkbox') return 'experience_current';
     if (/title|role|position/.test(l)) return 'experience_title';
     if (/start|from|begin/.test(l)) return 'experience_start_date';
     if (/end|to\b|until|through/.test(l)) return 'experience_end_date';
-    if (/description|responsibilit|summary|duties|accomplish/.test(l)) return 'experience_summary';
   }
   if (field.repeatSection === 'website') {
     if (/type|kind/.test(l)) return 'website_type';
@@ -164,6 +167,7 @@ export function mapFieldValue(
       answerId: best.answer.id
     };
   }
+  if (field.repeatSection) return null;
 
   // 2. Canonical scored mapper (autocomplete -> known ids -> label regex -> heuristics)
   const mapping = mapElementToCanonical(field.element, {
@@ -262,7 +266,7 @@ export async function resolveFieldValue(field: FormField, payload: AutofillPaylo
         answerId: answer.id
       };
     }
-    if (decision.kind === 'option' && field.options && decision.optionIndex !== undefined) {
+    if (decision.kind === 'option' && payload.adapterId !== 'workday' && field.options && decision.optionIndex !== undefined) {
       const text = field.options[decision.optionIndex];
       if (!text) return null;
       return { value: text, confidence: 'medium', reason: `ai:option:${decision.confidence.toFixed(2)}`, source: 'ai' };
@@ -287,9 +291,10 @@ function stripPhonePrefix(field: FormField, value: string): string {
  */
 export async function fillFieldWithValue(field: FormField, value: string, hintCategory?: string): Promise<FillOutcome> {
   const el = field.element;
+  if (field.dateParts || el.matches('input[type="date"], input[type="month"]')) return fillDate(field, value);
   switch (field.type) {
     case 'combobox':
-      return fillCombobox({
+      return (field.multiple ? fillMultipleCombobox : fillCombobox)({
         element: el,
         desired: value,
         trigger: field.trigger,
@@ -425,7 +430,7 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
   await new Promise((r) => setTimeout(r, 50));
   for (const f of filledFields) {
     const textLike = f.element instanceof HTMLInputElement || f.element instanceof HTMLTextAreaElement;
-    if (textLike && f.type !== 'file' && f.type !== 'combobox' && f.type !== 'checkbox' && f.type !== 'radio' && f.matchedValue) {
+    if (textLike && !f.dateParts && ['text', 'textarea', 'email', 'url', 'tel'].includes(f.type) && f.matchedValue) {
       reconcileField(f.element, f.matchedValue);
     }
   }

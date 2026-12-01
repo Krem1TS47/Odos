@@ -82,7 +82,7 @@ describe('Canonical resolver coverage (every key resolves to something or null, 
     experience_start_date: '2020-06', experience_end_date: 'Present', experience_summary: null, website_type: 'LinkedIn', resume: 'ada.pdf',
     cover_letter: 'Dear team', salary_expectation: '$150,000', start_date: 'Immediately', notice_period: '2 weeks', work_authorization: 'Yes',
     requires_sponsorship: 'No', relocation: 'Yes', referral_source: 'LinkedIn', pronouns: 'she/her', eeo_gender: null, eeo_race: 'Asian',
-    eeo_veteran: null, eeo_disability: null
+    eeo_veteran: null, eeo_disability: null, experience_current: 'Yes', skills: 'TypeScript'
   };
 
   it.each(ALL_CANONICAL_FIELDS)('%s', (key) => {

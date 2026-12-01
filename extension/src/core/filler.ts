@@ -13,6 +13,7 @@
  */
 
 import { assertNotSubmitControl } from '../content/submitGuard';
+import { dateText, dateValuesFor, readSegmentedDate } from './dateFields';
 import { DropdownVariant, FillStatus, FillSuggestion, FormField } from '../content/adapters/types';
 import { isElementVisible, resolveIdRefs, startAddedNodeRecorder, waitForCondition } from './dom';
 import { MatchResult, OptionCandidate, OptionResolution, normalizeOptionText, resolveOption } from './dropdownResolver';
@@ -220,6 +221,24 @@ export function fillTextField(el: HTMLElement, value: string): FillOutcome {
   return { status: 'unverified', value, displayed: current, reason: 'value_not_retained' };
 }
 
+export function fillDate(field: FormField, desired: string): FillOutcome {
+  const values = dateValuesFor(field, desired);
+  if (!values) return { status: 'failed', reason: 'date_format_or_precision' };
+  const value = dateText(values);
+  if (!field.dateParts) return fillTextField(field.element, value);
+  for (const key of ['month', 'day', 'year'] as const) {
+    const input = field.dateParts[key];
+    if (input && values[key]) setNativeValue(input, values[key]!);
+  }
+  const displayed = readSegmentedDate(field.dateParts);
+  return { status: displayed === value ? 'verified' : 'unverified', value, displayed, reason: 'segmented_date' };
+}
+
+function answerTokens(value: string, options: string[] = []): string[] {
+  if (options.some(option => normalizeOptionText(option) === normalizeOptionText(value))) return [value];
+  return value.split(/[;\n|]/.test(value) ? /[;\n|]/ : /,/).map(t => t.trim()).filter(Boolean);
+}
+
 // ---------------------------------------------------------------------------
 // Native <select>
 // ---------------------------------------------------------------------------
@@ -233,7 +252,20 @@ function selectCandidates(selectEl: HTMLSelectElement): OptionCandidate[] {
  */
 export function fillSelect(selectEl: HTMLSelectElement, desiredValue: string, hintCategory?: string): FillOutcome {
   assertNotSubmitControl(selectEl, 'fillSelect');
-  const { selected, suggestion } = resolveOption(selectCandidates(selectEl), desiredValue, hintCategory);
+  const candidates = selectCandidates(selectEl).filter(c => !selectEl.options[c.index].matches(':disabled'));
+  if (selectEl.multiple) {
+    const tokens = answerTokens(desiredValue, candidates.map(c => c.text));
+    const matches = tokens.map(token => resolveOption(candidates, token, hintCategory).selected);
+    if (!matches.length || matches.some(m => !m)) return { status: 'failed', reason: 'no_option_match' };
+    const indices = new Set(matches.map(m => m!.candidate.index));
+    for (const idx of indices) selectEl.options[idx].selected = true;
+    selectEl.dispatchEvent(new Event('input', { bubbles: true }));
+    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    const ok = [...indices].every(idx => selectEl.options[idx]?.selected);
+    const value = Array.from(selectEl.selectedOptions, o => o.text.trim()).join('; ');
+    return { status: ok ? 'verified' : 'unverified', value, displayed: value, reason: 'select_multiple' };
+  }
+  const { selected, suggestion } = resolveOption(candidates, desiredValue, hintCategory);
   if (!selected) {
     return { status: 'failed', value: desiredValue, reason: 'no_option_match', suggestion: suggestionFrom(suggestion) };
   }
@@ -358,22 +390,15 @@ export function fillCheckboxGroup(
   hintCategory?: string,
   labels?: string[]
 ): FillOutcome {
-  const tokens = desiredValue
-    .split(/[;,\n|]/)
-    .map((t) => t.trim())
-    .filter(Boolean);
+  const tokens = answerTokens(desiredValue, labels);
   if (tokens.length === 0 || inputs.length === 0) return { status: 'failed', value: desiredValue, reason: 'empty_answer' };
 
   const candidates = groupCandidates(inputs, labels);
   const chosen = new Set<number>();
-  let bestSuggestion: MatchResult | null = null;
   for (const token of tokens) {
     const { selected, suggestion } = resolveOption(candidates, token, hintCategory);
     if (selected) chosen.add(selected.candidate.index);
-    else if (suggestion && (!bestSuggestion || suggestion.score > bestSuggestion.score)) bestSuggestion = suggestion;
-  }
-  if (chosen.size === 0) {
-    return { status: 'failed', value: desiredValue, reason: 'no_option_match', suggestion: suggestionFrom(bestSuggestion) };
+    else return { status: 'failed', value: desiredValue, reason: 'no_option_match', suggestion: suggestionFrom(suggestion) };
   }
   for (const idx of chosen) {
     if (!inputs[idx].checked) clickInput(inputs[idx]);
@@ -538,6 +563,9 @@ function isLoading(root: ParentNode): boolean {
  * Reads what a dropdown control currently shows to the user.
  */
 export function readDisplayedValue(control: HTMLElement, trigger?: HTMLElement | null): string {
+  if (control.closest('[data-automation-id="multiSelectContainer"], [data-automation-id="multiselectInputContainer"]')) {
+    return pillTexts(control, trigger).join('; ');
+  }
   const scope = trigger && trigger !== control ? trigger : control.parentElement || control;
   const display = scope.querySelector(DISPLAY_VALUE_SELECTOR) as HTMLElement | null;
   if (display && display !== control) {
@@ -564,12 +592,19 @@ function fieldWrapperOf(el: Element): Element | null {
 }
 
 /** Texts of selected pills inside the field wrapper (Workday multi-select). */
-function pillTexts(control: HTMLElement, trigger?: HTMLElement | null): string[] {
+function selectedPills(control: HTMLElement, trigger?: HTMLElement | null): HTMLElement[] {
   const wrap = fieldWrapperOf(trigger || control) || (trigger || control).parentElement;
   if (!wrap) return [];
-  return Array.from(wrap.querySelectorAll<HTMLElement>('[data-automation-id="selectedItem"], .select__multi-value__label, .ant-select-selection-item'))
-    .map((p) => optionLabelText(p))
-    .filter(Boolean);
+  return Array.from(wrap.querySelectorAll<HTMLElement>('[data-automation-id="selectedItem"], .select__multi-value__label, .ant-select-selection-item'));
+}
+
+function pillLabel(pill: HTMLElement): string {
+  return cleanText(pill.querySelector('[data-automation-id="selectedItemLabel"]')?.textContent ||
+    pill.querySelector<HTMLInputElement>('input')?.value || pill.querySelector('span')?.textContent || optionLabelText(pill));
+}
+
+function pillTexts(control: HTMLElement, trigger?: HTMLElement | null): string[] {
+  return selectedPills(control, trigger).map(pillLabel).filter(Boolean);
 }
 
 function mouseLike(type: string, el: Element): Event {
@@ -897,6 +932,27 @@ export async function fillCombobox(opts: ComboboxFillOptions): Promise<FillOutco
   return first;
 }
 
+export async function fillMultipleCombobox(opts: ComboboxFillOptions): Promise<FillOutcome> {
+  const tokens = answerTokens(opts.desired);
+  const expected: string[] = [];
+  for (const token of tokens) {
+    const existing = pillTexts(opts.element, opts.trigger).find(p => normalizeOptionText(p) === normalizeOptionText(token));
+    if (existing) {
+      expected.push(existing);
+      continue;
+    }
+    const result = await fillCombobox({ ...opts, desired: token });
+    if (result.status !== 'verified') {
+      const displayed = pillTexts(opts.element, opts.trigger).join('; ');
+      return { ...result, status: displayed ? 'unverified' : result.status, value: opts.desired, displayed };
+    }
+    expected.push(result.value || token);
+  }
+  const pills = pillTexts(opts.element, opts.trigger);
+  const ok = expected.length > 0 && expected.every(v => pills.some(p => normalizeOptionText(p) === normalizeOptionText(v)));
+  return { status: ok ? 'verified' : 'unverified', value: ok ? pills.join('; ') : opts.desired, displayed: pills.join('; '), reason: 'multiple_choices' };
+}
+
 async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: string }): Promise<FillOutcome> {
   const { element, desired, hintCategory } = opts;
   const doc = opts.doc || element.ownerDocument || document;
@@ -1143,6 +1199,9 @@ export function fillFileInput(
 // ---------------------------------------------------------------------------
 
 export interface FieldSnapshot {
+  selectedPills?: string[];
+  dateParts?: Partial<Record<'year' | 'month' | 'day', string>>;
+  selectedIndices?: number[];
   value?: string;
   checked?: boolean;
   checkedValue?: string | null;
@@ -1156,10 +1215,11 @@ export interface FieldSnapshot {
  */
 export function captureFieldSnapshot(field: FormField): FieldSnapshot {
   const el = field.element;
+  if (field.dateParts) return { value: readSegmentedDate(field.dateParts), dateParts: Object.fromEntries(Object.entries(field.dateParts).map(([k, i]) => [k, i.value])) };
   switch (field.type) {
     case 'select': {
       const s = el as HTMLSelectElement;
-      return { value: s.value, selectedIndex: s.selectedIndex };
+      return { value: s.value, selectedIndex: s.selectedIndex, selectedIndices: Array.from(s.selectedOptions, o => o.index) };
     }
     case 'radio_group': {
       const checked = (field.groupElements || []).find((g) => g.checked);
@@ -1172,7 +1232,8 @@ export function captureFieldSnapshot(field: FormField): FieldSnapshot {
       return { checked: (el as HTMLInputElement).checked };
     case 'combobox': {
       const input = el instanceof HTMLInputElement ? el : null;
-      return { value: input ? input.value : '', displayed: readDisplayedValue(el, field.trigger) };
+      return { value: input ? input.value : '', displayed: readDisplayedValue(el, field.trigger),
+        selectedPills: field.multiple ? pillTexts(el, field.trigger) : undefined };
     }
     case 'file':
       return {};
@@ -1188,12 +1249,19 @@ export function captureFieldSnapshot(field: FormField): FieldSnapshot {
  */
 export async function restoreField(field: FormField, snap: FieldSnapshot): Promise<FillOutcome> {
   const el = field.element;
+  if (field.dateParts && snap.dateParts) {
+    for (const key of ['month', 'day', 'year'] as const) {
+      if (field.dateParts[key]) setNativeValue(field.dateParts[key]!, snap.dateParts[key] || '');
+    }
+    const ok = Object.entries(field.dateParts).every(([key, input]) => input.value === snap.dateParts![key as 'year'|'month'|'day']);
+    return { status: ok ? 'verified' : 'unverified', reason: 'undo_date' };
+  }
   switch (field.type) {
     case 'select': {
       const s = el as HTMLSelectElement;
       const idx = snap.selectedIndex ?? -1;
       s.selectedIndex = idx;
-      for (let i = 0; i < s.options.length; i++) s.options[i].selected = i === idx;
+      for (let i = 0; i < s.options.length; i++) s.options[i].selected = snap.selectedIndices?.includes(i) ?? (i === idx);
       s.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
       s.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
       return { status: s.selectedIndex === idx ? 'verified' : 'unverified', value: snap.value, reason: 'undo_select' };
@@ -1237,6 +1305,16 @@ export async function restoreField(field: FormField, snap: FieldSnapshot): Promi
       return { status: input.checked === want ? 'verified' : 'unverified', reason: 'undo_checkbox' };
     }
     case 'combobox': {
+      if (snap.selectedPills) {
+        for (const pill of selectedPills(el, field.trigger)) {
+          if (snap.selectedPills.includes(pillLabel(pill))) continue;
+          const remove = pill.querySelector<HTMLElement>('[data-automation-id="DELETE_charm"], [aria-label^="Remove" i], [aria-label^="Delete" i]');
+          if (remove) clickToggleButton(remove);
+        }
+        const after = pillTexts(el, field.trigger);
+        const ok = after.length === snap.selectedPills.length && snap.selectedPills.every(p => after.includes(p));
+        return { status: ok ? 'verified' : 'unverified', displayed: after.join('; '), reason: 'undo_multiple_choices' };
+      }
       const input = el instanceof HTMLInputElement ? el : el.querySelector<HTMLInputElement>('input:not([type="hidden"])');
       if (input && input.value !== (snap.value ?? '')) typeIntoSearchInput(input, snap.value ?? '');
       const scope = field.trigger || el.parentElement || el;

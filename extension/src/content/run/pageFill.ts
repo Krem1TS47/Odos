@@ -21,51 +21,46 @@ export interface PageFillResult extends FillResult {
   snapshots: Map<FormField, FieldSnapshot>;
 }
 
-const FOLLOW_UP_DELAY_MS = 400;
-
-function mergeInto(target: FillResult, extra: FillResult): void {
-  target.filledFields.push(...extra.filledFields);
-  target.emptyFields.push(...extra.emptyFields);
-  target.verifiedCount += extra.verifiedCount;
-  target.unverifiedCount += extra.unverifiedCount;
-  Object.assign(target.fieldValuesSnapshot, extra.fieldValuesSnapshot);
+function emptyPage(): PageFillResult {
+  return { fields: [], snapshots: new Map(), filledFields: [], emptyFields: [], verifiedCount: 0, unverifiedCount: 0, fieldValuesSnapshot: {} };
 }
 
-/**
- * Fills the step that is currently on screen:
- *   "+ Add" rows -> wait for the DOM to settle -> discover -> snapshot (for Undo) -> fill ->
- *   one follow-up scan for questions revealed by earlier answers.
- */
+/** Rescan after a fill or a manual edit. Keep existing controls and their original Undo state. */
+export async function refreshCurrentPage(page: PageFillResult, input: PageFillInput): Promise<void> {
+  const doc = input.doc ?? document;
+  for (let pass = 0; pass < 5; pass++) {
+    await waitForSettle(doc.body, 400, 3000);
+    const known = new Map(page.fields.map(f => [f.element, f]));
+    const added: FormField[] = [];
+    page.fields = input.adapter.discoverFields(doc).map(f => {
+      const existing = known.get(f.element);
+      if (existing && existing.label === f.label && existing.type === f.type) {
+        Object.assign(existing, f);
+        return existing;
+      }
+      page.snapshots.set(f, captureFieldSnapshot(f));
+      added.push(f);
+      return f;
+    });
+    if (!added.length) break;
+    const result = await executeAutofill(added, { ...input, adapterId: input.adapter.id });
+    Object.assign(page.fieldValuesSnapshot, result.fieldValuesSnapshot);
+  }
+  page.filledFields = page.fields.filter(f => f.status === 'verified' || f.status === 'unverified');
+  page.emptyFields = page.fields.filter(f => f.status !== 'verified' && f.status !== 'unverified');
+  page.unverifiedCount = page.filledFields.filter(f => f.status === 'unverified').length;
+  page.verifiedCount = page.filledFields.length - page.unverifiedCount;
+}
+
 export async function fillCurrentPage(input: PageFillInput): Promise<PageFillResult> {
   const doc = input.doc ?? document;
-  const { adapter, profile, answers } = input;
-
+  const page = emptyPage();
+  if (input.adapter.id === 'workday' && input.adapter.navigation.isFinalPage(doc)) return page;
   try {
-    await processDynamicAdditions(doc, profile);
+    await processDynamicAdditions(doc, input.profile);
   } catch (err) {
     console.warn('[Odos] Dynamic additions error:', err);
   }
-
-  await waitForSettle(doc.body, 400, 3000);
-  const fields = adapter.discoverFields(doc);
-  const snapshots = new Map<FormField, FieldSnapshot>();
-  for (const f of fields) snapshots.set(f, captureFieldSnapshot(f));
-
-  const engine = { profile, answers, adapterId: adapter.id, semanticMatch: input.semanticMatch };
-  const result = await executeAutofill(fields, { ...engine, resumeFile: input.resumeFile });
-
-  try {
-    await new Promise((r) => setTimeout(r, FOLLOW_UP_DELAY_MS));
-    const known = new Set<Element>(fields.flatMap((f) => [f.element, ...(f.groupElements || []), ...(f.groupButtons || [])]));
-    const later = adapter.discoverFields(doc).filter((f) => !known.has(f.element));
-    if (later.length > 0) {
-      for (const f of later) snapshots.set(f, captureFieldSnapshot(f));
-      mergeInto(result, await executeAutofill(later, { ...engine, resumeFile: null }));
-      fields.push(...later);
-    }
-  } catch (err) {
-    console.warn('[Odos] Follow-up scan failed:', err);
-  }
-
-  return { ...result, fields, snapshots };
+  await refreshCurrentPage(page, input);
+  return page;
 }

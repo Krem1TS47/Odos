@@ -414,6 +414,9 @@ export function mapElementToCanonical(
   // 3. Label Text Regex Matching (Confidence 0.80 - 0.85)
   // --------------------------------------------------------------------------
   if (normLabel) {
+    if (/^(skills|select skills|type to add skills|list your skills)$/.test(normLabel)) {
+      return { canonical: 'skills', confidence: 0.9, source: 'label', reason: 'label:skills' };
+    }
     // LinkedIn
     if (/linked\s*in/i.test(normLabel)) {
       return { canonical: 'linkedin', confidence: 0.85, source: 'label', reason: 'label:linkedin' };
@@ -546,6 +549,9 @@ export function mapElementToCanonical(
     }
 
     // Phone / Mobile
+    if (/country (phone|calling|dialling|dialing) code|phone country code/.test(normLabel)) {
+      return { canonical: 'phone_country', confidence: 0.9, source: 'label', reason: 'label:phone_country' };
+    }
     if (/(phone|mobile|cell|telephone)/i.test(normLabel)) {
       return { canonical: 'phone', confidence: 0.85, source: 'label', reason: 'label:phone' };
     }

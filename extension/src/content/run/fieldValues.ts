@@ -1,6 +1,7 @@
 import { FormField } from '../adapters/types';
 import { FieldSnapshot, readDisplayedValue } from '../../core/filler';
 import { normalizeOptionText } from '../../core/dropdownResolver';
+import { readSegmentedDate } from '../../core/dateFields';
 
 export interface ManualEdit {
   field: FormField;
@@ -13,10 +14,11 @@ export interface ManualEdit {
  */
 export function readFieldValue(field: FormField): string {
   const el = field.element;
+  if (field.dateParts) return readSegmentedDate(field.dateParts);
   switch (field.type) {
     case 'select': {
       const s = el as HTMLSelectElement;
-      return s.selectedIndex >= 0 ? (s.options[s.selectedIndex]?.text || '').trim() : '';
+      return Array.from(s.options).filter(o => o.selected && o.value && !o.disabled).map(o => o.text.trim()).join('; ');
     }
     case 'radio_group': {
       const idx = (field.groupElements || []).findIndex((g) => g.checked);
@@ -69,6 +71,7 @@ function snapshotValueText(field: FormField, snap: FieldSnapshot | undefined): s
     case 'select': {
       const s = field.element as HTMLSelectElement;
       const idx = snap.selectedIndex ?? -1;
+      if (s.multiple) return (snap.selectedIndices || []).map(i => s.options[i]?.text.trim()).filter(Boolean).join('; ');
       return idx >= 0 ? (s.options[idx]?.text || '').trim() : '';
     }
     default:

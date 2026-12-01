@@ -6,7 +6,8 @@
 import { detectAts } from '../detect';
 import { BUILD_ID } from '../core/buildInfo';
 import { ApplicationRun } from './run/applicationRun';
-import { looksLikeApplicationForm } from './run/frameGate';
+import { looksLikeApplicationForm, sameWorkdayApplication } from './run/frameGate';
+import { waitForCondition } from '../core/dom';
 import { RunContinuation } from './run/messaging';
 
 let activeRun: ApplicationRun | null = null;
@@ -22,8 +23,17 @@ function registerMessageListener(): void {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'RUN_ODOS') {
       // Frames without an application form stay silent so the frame that has one answers.
-      if (!looksLikeApplicationForm(document)) return false;
-      runOdos(message.continuation, message.overrideProtection)
+      const continuation = message.continuation as RunContinuation | undefined;
+      const workdayReload = continuation?.adapterId === 'workday' && continuation.sourceUrl;
+      if (workdayReload && !sameWorkdayApplication(continuation!, new URL(window.location.href))) return false;
+      const ready = looksLikeApplicationForm(document);
+      if (!ready && !(workdayReload && window.top === window)) return false;
+      (async () => {
+        if (!ready && !await waitForCondition(() => looksLikeApplicationForm(document), 12000, 150)) {
+          throw new Error('The next Workday step has not loaded. Run Odos once the form appears.');
+        }
+        return runOdos(continuation, message.overrideProtection);
+      })()
         .then((status) => sendResponse({ success: true, status }))
         .catch((err) => sendResponse({ success: false, error: err?.message || String(err) }));
       return true;

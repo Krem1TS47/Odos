@@ -13,11 +13,13 @@
 
 import { isSubmitControl } from '../content/submitGuard';
 import { isElementVisible } from './dom';
+import { ownText } from './fieldMapper';
 
 export type StopReason =
   | 'single_page'
   | 'review_page'
   | 'needs_input'
+  | 'review_fields'
   | 'validation_errors'
   | 'no_next_button'
   | 'manual_next'
@@ -78,6 +80,7 @@ export const SINGLE_PAGE_NAVIGATOR: PageNavigator = {
 export interface GenericNavigatorOptions {
   nextSelector?: string;
   stepSelector?: string;
+  firstQuestionSelector?: string;
   errorSelector?: string;
   finalStep?: RegExp;
 }
@@ -99,7 +102,8 @@ export function createNavigator(options: GenericNavigatorOptions = {}): PageNavi
 
   const stepText = (doc: Document): string => {
     if (!options.stepSelector) return '';
-    return (doc.querySelector(options.stepSelector)?.textContent || '').replace(/\s+/g, ' ').trim();
+    const active = Array.from(doc.querySelectorAll(options.stepSelector)).find(el => isElementVisible(el, { computed: false }));
+    return (active?.textContent?.trim() || active?.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
   };
 
   const heading = (doc: Document): string => {
@@ -121,8 +125,17 @@ export function createNavigator(options: GenericNavigatorOptions = {}): PageNavi
     },
     pageSignature(doc) {
       const loc = doc.location ? `${doc.location.pathname}${doc.location.hash}` : '';
+      const step = stepText(doc);
+      // Some employers split screening into several steps with the same heading and URL.
+      // The first question distinguishes these without counting transient options or alerts.
+      if (step) {
+        const questions = options.firstQuestionSelector ? Array.from(doc.querySelectorAll(options.firstQuestionSelector)) : [];
+        const first = questions.find(el => isElementVisible(el, { computed: false }));
+        return [loc, step, first?.getAttribute('data-automation-id'), ownText(first?.querySelector('label,legend'))].join('|');
+      }
       const controls = doc.querySelectorAll('input:not([type="hidden"]), select, textarea').length;
-      return [loc, stepText(doc), heading(doc), controls].join('|');
+      const questions = Array.from(doc.querySelectorAll('[data-automation-id^="formField-"]'), e => e.getAttribute('data-automation-id')).join(',');
+      return [loc, heading(doc), controls, questions].join('|');
     },
     pageTitle(doc) {
       return stepText(doc) || heading(doc);
@@ -185,6 +198,8 @@ export function describeStop(reason: StopReason, detail: { required?: number; er
       return 'Reached the review page. Check everything and submit yourself.';
     case 'needs_input':
       return `${detail.required ?? 0} required field(s) on this page need your answer. Fill them, then press Continue.`;
+    case 'review_fields':
+      return 'Review the highlighted questions. You can answer them here or on the form, then Continue. Optional questions can be left blank.';
     case 'validation_errors':
       return `The page shows errors${detail.errors?.length ? `: ${detail.errors.slice(0, 2).join(' · ')}` : ''}. Fix them, then press Continue.`;
     case 'no_next_button':

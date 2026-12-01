@@ -20,6 +20,7 @@
  */
 
 import { isSubmitControl } from '../content/submitGuard';
+import { isWorkdayRepeatRow } from './repeatableManager';
 import { DropdownVariant, FormField, FormFieldType } from '../content/adapters/types';
 import { deepQuerySelectorAll, isElementVisible, resolveIdRefs } from './dom';
 import { LabelResolutionExtras, resolveFieldLabel, questionTextFor, ownText } from './fieldMapper';
@@ -67,6 +68,7 @@ export const CONTROL_SELECTOR = [
   '[role="listbox"][tabindex]',
   '[aria-haspopup="listbox"]',
   '[aria-haspopup="menu"]',
+  '[aria-haspopup="tree"]',
   '[aria-haspopup="true"]',
   '[aria-autocomplete]',
   '.select__control',
@@ -257,7 +259,10 @@ export function classifyControl(el: HTMLElement, doc: Document = document): Clas
   if (!hasComboboxSignals(el)) return null;
 
   // A skinned native select: let the <select> be the control.
-  if (hasAdjacentNativeSelect(el)) return null;
+  if (!el.closest('[data-automation-id^="formField-"]') && hasClass(el, LIBRARY_WRAPPER_CLASSES) && hasAdjacentNativeSelect(el)) return null;
+
+  if (el.tagName !== 'BUTTON' && WORKDAY_WRAPPER_IDS.has(el.getAttribute('data-automation-id') || '') &&
+      el.querySelector('button[aria-haspopup], button[data-automation-id="select-button"]')) return null;
 
   // Wrapper with an inner search input: the inner input will be classified on its own visit.
   const inner = findInnerSearchInput(el);
@@ -280,6 +285,11 @@ export function classifyControl(el: HTMLElement, doc: Document = document): Clas
 function groupKeyFor(input: HTMLInputElement, doc: Document): string {
   const form = input.closest('form');
   const scope = form ? `form:${Array.from(doc.querySelectorAll('form')).indexOf(form)}` : 'doc';
+  const workdayField = input.closest('[data-automation-id^="formField-"]');
+  if (workdayField && workdayField.querySelectorAll(`input[type="${input.type}"]`).length > 1) {
+    const wrappers = Array.from(doc.querySelectorAll('[data-automation-id^="formField-"]'));
+    return `${scope}|workday:${wrappers.indexOf(workdayField)}`;
+  }
   // Checkbox groups are often one question with a distinct name per option (Ashby uses the
   // option text as the name). Group those by their fieldset / role=group container.
   if (input.type === 'checkbox') {
@@ -493,10 +503,16 @@ const REPEAT_SECTION_SELECTORS: Array<{ section: 'education' | 'experience' | 'w
  */
 export function detectRepeatRow(el: Element): { section: 'education' | 'experience' | 'website'; rowIndex: number } | null {
   for (const { section, selector } of REPEAT_ITEM_SELECTORS) {
-    const item = el.closest(selector);
+    let item = el.closest(selector);
+    while (item?.matches('[data-automation-id^="education-"], [data-automation-id^="workExperience-"], [data-automation-id^="website-"]') && !isWorkdayRepeatRow(item)) {
+      item = item.parentElement?.closest(selector) || null;
+    }
     if (!item || item === el) continue;
-    const scope = item.parentElement || item.ownerDocument;
-    const siblings = Array.from(scope.querySelectorAll(selector)).filter((s) => s.parentElement === item.parentElement);
+    const sectionSelector = REPEAT_SECTION_SELECTORS.find(cfg => cfg.section === section)!.selector;
+    const scope = item.closest(sectionSelector) || item.parentElement || item.ownerDocument;
+    const candidates = Array.from(scope.querySelectorAll(selector));
+    const siblings = isWorkdayRepeatRow(item) ? candidates.filter(isWorkdayRepeatRow) :
+      candidates.filter(s => s.parentElement === item?.parentElement);
     const idx = siblings.indexOf(item);
     return { section, rowIndex: idx >= 0 ? idx : 0 };
   }
@@ -569,6 +585,7 @@ export function describeControl(control: ClassifiedControl, index: number, doc: 
     type: control.type,
     element: el,
     required,
+    multiple: control.type === 'checkbox_group' || (el instanceof HTMLSelectElement && el.multiple),
     options,
     optionValues,
     dropdownVariant: control.dropdownVariant,

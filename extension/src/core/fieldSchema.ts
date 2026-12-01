@@ -40,6 +40,8 @@ export type CanonicalField =
   | 'experience_start_date'
   | 'experience_end_date'
   | 'experience_summary'
+  | 'experience_current'
+  | 'skills'
   | 'website_type'
   | 'resume'
   | 'cover_letter'
@@ -62,7 +64,7 @@ export const ALL_CANONICAL_FIELDS: readonly CanonicalField[] = [
   'linkedin', 'github', 'portfolio', 'website', 'twitter', 'current_company', 'current_title',
   'years_experience', 'education_school', 'education_degree', 'education_field',
   'education_start_date', 'education_end_date', 'education_gpa', 'experience_company',
-  'experience_title', 'experience_start_date', 'experience_end_date', 'experience_summary',
+  'experience_title', 'experience_start_date', 'experience_end_date', 'experience_summary', 'experience_current', 'skills',
   'website_type', 'resume', 'cover_letter', 'salary_expectation', 'start_date', 'notice_period',
   'work_authorization', 'requires_sponsorship', 'relocation', 'referral_source', 'pronouns',
   'eeo_gender', 'eeo_race', 'eeo_veteran', 'eeo_disability'
@@ -314,6 +316,12 @@ export function resolveCanonicalValue(
 
     case 'experience_summary':
       return exp?.summary || null;
+
+    case 'experience_current':
+      return exp ? (exp.isCurrent ? 'Yes' : 'No') : null;
+
+    case 'skills':
+      return profile.skills.join('; ') || null;
 
     case 'website_type':
       return contact.linkedin ? 'LinkedIn' : contact.github ? 'GitHub' : 'Portfolio';

@@ -20,13 +20,13 @@ import { detectAts } from '../../detect';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
 import { resolveDictionaryHint } from '../../core/fieldSchema';
-import { waitForSettle } from '../../core/dom';
+import { isElementVisible, waitForSettle } from '../../core/dom';
 import { buildDiagnostics, diagnosticsToText, logDiagnostics } from '../../core/diagnostics';
 import { BUILD_ID } from '../../core/buildInfo';
 import { Application, Job } from '../../core/models';
 import { clickAdvanceButton, controlText, describeStop, isSafeToAdvance, NEXT_TEXT, StopReason, waitForPageChange } from '../../core/navigation';
 import { isSubmitControl } from '../submitGuard';
-import { fillCurrentPage, PageFillResult } from './pageFill';
+import { fillCurrentPage, refreshCurrentPage, PageFillResult } from './pageFill';
 import { collectManualEdits, hasAnswer, ManualEdit, snapshotAnswers } from './fieldValues';
 import { attachLearningListeners } from './learning';
 import {
@@ -73,7 +73,7 @@ function extensionVersion(): string {
 export function decideNextStep(
   adapter: AtsAdapter,
   page: PageRecord,
-  opts: { autoAdvance: boolean; pageLimitReached: boolean },
+  opts: { autoAdvance: boolean; pageLimitReached: boolean; reviewed?: Set<HTMLElement> },
   doc: Document = document
 ): Decision {
   const nav = adapter.navigation;
@@ -81,11 +81,18 @@ export function decideNextStep(
   if (nav.isFinalPage(doc)) return { action: 'stop', reason: 'review_page', message: describeStop('review_page') };
   if (!opts.autoAdvance) return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
 
-  const unanswered = page.fill.fields.filter((f) => f.required && f.element.isConnected && !hasAnswer(f));
+  const active = page.fill.fields.filter(f => f.element.isConnected && !f.element.matches(':disabled') && (f.type === 'file' || isElementVisible(f.element)));
+  const unanswered = active.filter(f => f.required && !hasAnswer(f));
   if (unanswered.length > 0) return { action: 'stop', reason: 'needs_input', message: describeStop('needs_input', { required: unanswered.length }) };
 
   const errors = nav.validationErrors(doc);
   if (errors.length > 0) return { action: 'stop', reason: 'validation_errors', message: describeStop('validation_errors', { errors }) };
+  const needsReview = (f: FormField) => f.status === 'unverified' ||
+    (f.status === 'failed' && (f.statusReason !== 'no_match' || !hasAnswer(f))) ||
+    (f.status === 'skipped' && !hasAnswer(f));
+  if (adapter.id === 'workday' && active.some(f => !opts.reviewed?.has(f.element) && needsReview(f))) {
+    return { action: 'stop', reason: 'review_fields', message: describeStop('review_fields') };
+  }
 
   const next = nav.findNextButton(doc);
   if (!next) return { action: 'stop', reason: 'no_next_button', message: describeStop('no_next_button') };
@@ -118,6 +125,7 @@ export class ApplicationRun {
   private submissionRecorded = false;
   private running = false;
   private lastStop: Decision | null = null;
+  private stopManualNext?: () => void;
 
   get isRunning(): boolean {
     return this.running;
@@ -188,9 +196,8 @@ export class ApplicationRun {
       fields: discovered,
       filledFields: [],
       emptyFields: discovered,
-      failedFields: [],
       snapshots: new Map(),
-      diagnostics: []
+      verifiedCount: 0, unverifiedCount: 0, fieldValuesSnapshot: {}
     };
     this.pages = [{ index: 0, title: this.adapter.navigation.pageTitle(document), fill: emptyFill }];
 
@@ -204,9 +211,6 @@ export class ApplicationRun {
       emptyFields: discovered,
       captcha,
       isDuplicate: this.isDuplicate,
-      alreadyApplied: this.alreadyApplied,
-      priorAudit: this.priorAudit,
-      onOverrideProtection: this.alreadyApplied ? () => void this.resumeWithOverride() : undefined,
       alreadyApplied: true,
       priorAudit: this.priorAudit,
       onOverrideProtection: () => void this.resumeWithOverride(),
@@ -248,6 +252,8 @@ export class ApplicationRun {
 
   cancel(): void {
     this.cancelled = true;
+    this.stopManualNext?.();
+    this.stopLearning?.();
     disarmContinuation();
   }
 
@@ -255,18 +261,25 @@ export class ApplicationRun {
     this.running = true;
     try {
       let fill = opts.fillFirst;
+      const pageLimit = (opts.fillFirst ? 0 : this.pages.length) + this.data.settings.maxPagesPerRun;
       for (;;) {
         if (this.cancelled) return this.stop({ action: 'stop', reason: 'cancelled', message: describeStop('cancelled') });
 
+        let reviewed: Set<HTMLElement> | undefined;
         if (fill || !this.currentPage) await this.fillPage();
+        else if (this.adapter.id === 'workday') {
+          const page = this.currentPage;
+          reviewed = new Set(page.fill.fields.map(f => f.element));
+          await refreshCurrentPage(page.fill, this.fillInput());
+        }
         fill = true;
 
         const page = this.currentPage!;
-        const pageLimitReached = this.pages.length >= this.data.settings.maxPagesPerRun;
-        const decision = decideNextStep(this.adapter, page, { autoAdvance: this.data.settings.autoAdvancePages, pageLimitReached });
+        const pageLimitReached = this.pages.length >= pageLimit;
+        const decision = decideNextStep(this.adapter, page, { autoAdvance: this.data.settings.autoAdvancePages, pageLimitReached, reviewed });
 
         if (decision.action === 'stop') {
-          if (decision.reason === 'manual_next') this.armFor(page);
+          if (decision.reason === 'manual_next' && this.adapter.id !== 'workday') await armContinuation(this.continuationFor(page));
           return this.stop(decision);
         }
 
@@ -285,16 +298,20 @@ export class ApplicationRun {
     }
   }
 
-  private async fillPage(): Promise<void> {
-    this.stopLearning?.();
-    const fill = await fillCurrentPage({
+  private fillInput() {
+    return {
       adapter: this.adapter,
       profile: this.data.profile,
       answers: this.data.answers,
       // The resume is attached on whichever page first shows a resume input.
       resumeFile: this.resumeFile,
       semanticMatch: semanticMatch
-    });
+    };
+  }
+
+  private async fillPage(): Promise<void> {
+    this.stopLearning?.();
+    const fill = await fillCurrentPage(this.fillInput());
     if (fill.filledFields.some((f) => f.type === 'file')) this.resumeFile = null;
     const page: PageRecord = { index: this.pageOffset + this.pages.length + 1, title: this.adapter.navigation.pageTitle(document), fill };
     this.pages.push(page);
@@ -307,12 +324,9 @@ export class ApplicationRun {
       jobId: this.application.jobId,
       pageIndex: page.index,
       adapterId: this.adapter.id,
+      sourceUrl: window.location.href,
       submittedSoFar: { ...this.submittedSoFar, ...snapshotAnswers(page.fill.fields) }
     };
-  }
-
-  private armFor(page: PageRecord): void {
-    armContinuation(this.continuationFor(page));
   }
 
   /** Clicks Next and waits for the step to change. A full page load ends this script; the armed
@@ -321,10 +335,15 @@ export class ApplicationRun {
     const nav = this.adapter.navigation;
     this.submittedSoFar = { ...this.submittedSoFar, ...snapshotAnswers(page.fill.fields) };
     const before = nav.pageSignature(document);
-    this.armFor(page);
+    await armContinuation(this.continuationFor(page));
+    if (this.cancelled) { disarmContinuation(); return false; }
     this.panel?.setStatus({ pageNumber: page.index, title: page.title, message: `Saving "${page.title || 'this page'}" and moving to the next step…`, working: true });
     clickAdvanceButton(next);
-    const changed = await waitForPageChange(nav, document, before, PAGE_CHANGE_TIMEOUT_MS);
+    return this.waitForNextPage(before);
+  }
+
+  private async waitForNextPage(before: string): Promise<boolean> {
+    const changed = await waitForPageChange(this.adapter.navigation, document, before, PAGE_CHANGE_TIMEOUT_MS);
     disarmContinuation();
     if (changed) await waitForSettle(document.body, 600, 8000);
     return changed;
@@ -350,7 +369,7 @@ export class ApplicationRun {
       pageNumber: page.index,
       title: page.title,
       message: decision.message,
-      canContinue: ['needs_input', 'validation_errors', 'did_not_advance', 'page_limit'].includes(decision.reason || ''),
+      canContinue: ['needs_input', 'review_fields', 'validation_errors', 'did_not_advance', 'page_limit'].includes(decision.reason || ''),
       working: false
     };
 
@@ -381,11 +400,38 @@ export class ApplicationRun {
       buildId: BUILD_ID
     });
     this.panel.render();
+    this.stopLearning?.();
+    this.stopManualNext?.();
+    if (this.adapter.id === 'workday' && this.data.settings.autoAdvancePages &&
+        (status.canContinue || decision.reason === 'manual_next')) this.watchManualNext(page);
 
     this.stopLearning = attachLearningListeners(
       [...page.fill.emptyFields, ...page.fill.filledFields.filter((f) => f.status === 'unverified')],
       (field, value) => this.panel?.proposeAnswer(field, value)
     );
+  }
+
+  private watchManualNext(page: PageRecord): void {
+    const nav = this.adapter.navigation;
+    const listener = async (event: MouseEvent) => {
+      const next = nav.findNextButton(document);
+      if (this.running || this.cancelled || !next || !event.composedPath().includes(next) ||
+          nav.isFinalPage(document) || !NEXT_TEXT.test(controlText(next))) return;
+      const before = nav.pageSignature(document);
+      this.submittedSoFar = this.continuationFor(page).submittedSoFar;
+      this.running = true;
+      try {
+        await armContinuation(this.continuationFor(page));
+        if (await this.waitForNextPage(before) && !this.cancelled) {
+          this.stopManualNext?.();
+          await this.loop({ fillFirst: true });
+        }
+      } finally {
+        this.running = false;
+      }
+    };
+    document.addEventListener('click', listener, true);
+    this.stopManualNext = () => document.removeEventListener('click', listener, true);
   }
 
   private allSnapshots() {
@@ -403,7 +449,10 @@ export class ApplicationRun {
       field.source = 'manual';
       field.suggestion = undefined;
     }
-    if (remember && field.label) await saveAnswer({ question: field.label, answer: value, answerId: field.answerId });
+    if (remember && field.label && outcome.status === 'verified') {
+      await saveAnswer({ question: field.label, answer: value, answerId: field.answerId });
+      this.data.answers = (await getPageData()).answers;
+    }
     return outcome;
   }
 

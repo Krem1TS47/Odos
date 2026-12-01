@@ -29,7 +29,7 @@ export function isSubmitControl(element: Element | null | undefined): boolean {
 
   // Button element (default type in forms is "submit" unless explicitly set to "button")
   if (tag === 'BUTTON') {
-    const btnType = (element.getAttribute('type') || 'submit').toLowerCase();
+    const btnType = (element.getAttribute('type') || ((element as HTMLButtonElement).form ? 'submit' : 'button')).toLowerCase();
     if (btnType === 'submit') {
       return true;
     }

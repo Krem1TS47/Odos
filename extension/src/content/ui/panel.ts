@@ -137,7 +137,7 @@ export class ReviewPanelController {
     const showEmpty = this.activeTab === 'all' || this.activeTab === 'needs_review';
     const showFilled = this.activeTab === 'all' || this.activeTab === 'filled';
 
-    const hasAnyFieldsToShow = (showEmpty && emptyFields.length > 0) || (showFilled && filledFields.length > 0);
+    const hasAnyFieldsToShow = (showEmpty && (emptyFields.length > 0 || unverifiedCount > 0)) || (showFilled && filledFields.length > 0);
 
     this.shadow.innerHTML = `
       <style>${PANEL_CSS}</style>
@@ -226,7 +226,7 @@ export class ReviewPanelController {
                 <div class="stat-label">Filled${unverifiedCount > 0 ? ` · ${unverifiedCount} to check` : ''}</div>
               </div>
               <div class="stat-box ${this.activeTab === 'needs_review' ? 'active' : ''}" id="tab-review">
-                <div class="stat-num">${emptyFields.length}</div>
+                <div class="stat-num">${emptyFields.length + unverifiedCount}</div>
                 <div class="stat-label">Needs Review</div>
               </div>
             </div>
@@ -256,12 +256,12 @@ export class ReviewPanelController {
                   }
 
                   ${
-                    showFilled
+                    showFilled || unverifiedCount > 0
                       ? filledFields
                           .map((f, i) =>
                             f.status === 'unverified'
                               ? this.renderReviewRow(f, i, 'filled')
-                              : `
+                              : !showFilled ? '' : `
                       <li class="field-item" data-type="filled" data-index="${i}">
                         <div class="field-info">
                           <div class="field-title-row">
@@ -453,7 +453,8 @@ export class ReviewPanelController {
         const rememberBtn = box.querySelector<HTMLButtonElement>('button[data-action="remember"]');
         const run = async (remember: boolean) => {
           if (!field || !input || !this.options.onFillField) return;
-          const value = input.value.trim();
+          const value = input instanceof HTMLSelectElement && input.multiple
+            ? Array.from(input.selectedOptions, o => o.value).join('; ') : input.value.trim();
           if (!value) return;
           if (fillBtn) fillBtn.disabled = true;
           if (rememberBtn) rememberBtn.disabled = true;
@@ -562,7 +563,9 @@ export class ReviewPanelController {
     if (isUnverified) {
       meta = 'Selected, but the page did not confirm it. Check the field.';
     } else if (isSkipped) {
-      meta = f.statusReason === 'workday_upload_requires_human' ? 'Attach your resume manually (Workday requires a human click).' : 'Skipped';
+      meta = f.statusReason === 'workday_upload_requires_human' ? 'Choose the file on the Workday form.' : 'Skipped';
+    } else if (f.statusReason === 'date_format_or_precision') {
+      meta = 'The saved date is incomplete or has a different format. Enter the requested date.';
     } else if (suggestion) {
       meta = `closest: ${escapeHtml(suggestion.text)} (${Math.round(suggestion.score * 100)}%)`;
     } else {
@@ -576,9 +579,12 @@ export class ReviewPanelController {
         const opts = f.options
           .map((o) => `<option value="${escapeHtml(o)}" ${o === preset ? 'selected' : ''}>${escapeHtml(o)}</option>`)
           .join('');
-        control = `<select aria-label="Choose an answer">${preset ? '' : '<option value="">Choose…</option>'}${opts}</select>`;
+        control = `<select ${f.multiple ? 'multiple aria-label="Choose one or more answers"' : 'aria-label="Choose an answer"'}>${preset || f.multiple ? '' : '<option value="">Choose…</option>'}${opts}</select>`;
       } else {
-        control = `<input type="text" placeholder="Type an answer" value="${escapeHtml(preset)}" aria-label="Answer" />`;
+        const format = f.dateParts ? (f.dateParts.day ? 'date' : f.dateParts.month ? 'month' : 'text') : f.element.getAttribute('type');
+        const type = format === 'date' || format === 'month' ? format : 'text';
+        const placeholder = f.multiple ? 'Separate answers with semicolons' : f.dateParts ? 'Enter the year' : 'Type an answer';
+        control = `<input type="${type}" placeholder="${placeholder}" value="${escapeHtml(preset)}" aria-label="Answer" />`;
       }
     }
 

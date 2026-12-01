@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { fillCombobox } from '../../extension/src/core/filler';
+import { captureFieldSnapshot, fillCombobox, restoreField } from '../../extension/src/core/filler';
 import { collectControls, describeControl } from '../../extension/src/core/controlClassifier';
 import { executeAutofill } from '../../extension/src/content/autofillEngine';
+import { WorkdayAdapter } from '../../extension/src/content/adapters/workday';
+import { readFieldValue } from '../../extension/src/content/run/fieldValues';
 import { DEFAULT_PROFILE, Profile } from '../../extension/src/core/models';
 
 /**
@@ -162,6 +164,7 @@ function makeWorkdayPrompt(doc: Document, autoId: string, label: string, catalog
         const pill = doc.createElement('div');
         pill.setAttribute('data-automation-id', 'selectedItem');
         pill.innerHTML = `<span>${text}</span><input type="text" aria-hidden="true" value="${text}" /><button data-automation-id="DELETE_charm">x</button>`;
+        pill.querySelector('button')!.addEventListener('click', () => pill.remove());
         pillList.appendChild(pill);
         input.value = '';
         close();
@@ -236,6 +239,22 @@ describe('react-select behavioural simulation', () => {
 describe('Workday prompt behavioural simulation', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
+  });
+
+  it('commits each requested skill and preserves existing selections on retry', async () => {
+    const skills = makeWorkdayPrompt(document, 'skills', 'Skills', ['Python', 'SQL', 'Go']);
+    const fields = new WorkdayAdapter().discoverFields(document);
+    skills.pillList.innerHTML = '<div data-automation-id="selectedItem"><span>Go</span></div>';
+    const original = captureFieldSnapshot(fields[0]);
+    const payload = { profile: { ...profile, skills: ['Python', 'SQL'] }, answers: [], adapterId: 'workday' };
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await executeAutofill(fields, payload);
+      expect(result.verifiedCount).toBe(1);
+      expect(readFieldValue(fields[0])).toBe('Go; Python; SQL');
+      expect(skills.state.pills).toEqual(['Python', 'SQL']);
+    }
+    expect((await restoreField(fields[0], original)).status).toBe('verified');
+    expect(readFieldValue(fields[0])).toBe('Go');
   });
 
   it('presses Enter to search, ignores the default browse list, picks the result, verifies via the pill', async () => {

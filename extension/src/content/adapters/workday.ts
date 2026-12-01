@@ -1,7 +1,8 @@
 import { AtsAdapter, FormField } from './types';
 import { createNavigator } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';
-import { escapeCss } from '../../core/dom';
+import { escapeCss, isElementVisible } from '../../core/dom';
+import { ownText } from '../../core/fieldMapper';
 
 import { Job } from '../../core/models';
 import { detectPageCaptcha, CaptchaDetection } from '../captcha';
@@ -16,7 +17,8 @@ export class WorkdayAdapter implements AtsAdapter {
    */
   readonly navigation = createNavigator({
     nextSelector: '[data-automation-id="pageFooterNextButton"], [data-automation-id="bottom-navigation-next-button"]',
-    stepSelector: '[data-automation-id="progressBarActiveStep"]',
+    stepSelector: '[data-automation-id="progressBarActiveStep"], [aria-current="step"], [data-automation-id="pageHeaderTitle"]',
+    firstQuestionSelector: '[data-automation-id^="formField-"]',
     errorSelector: '[data-automation-id="errorMessage"], [data-automation-id="inputAlert"]',
     finalStep: /\breview\b/i
   });
@@ -107,20 +109,22 @@ export class WorkdayAdapter implements AtsAdapter {
 
   discoverFields(doc: Document): FormField[] {
     const form =
-      doc.querySelector('form') ||
       doc.querySelector('[data-automation-id="form-page"]') ||
       doc.querySelector('main') ||
+      doc.querySelector('form') ||
       doc.body;
 
     if (!form) return [];
 
-    const WRAPPER_IDS = new Set(['dropdownWidget', 'select-button', 'searchWidget', 'selectWidget', 'multiselectInputContainer']);
+    const WRAPPER_IDS = new Set(['dropdownWidget', 'select-button', 'searchWidget', 'selectWidget', 'multiselectInputContainer', 'multiSelectContainer', 'searchBox']);
 
     const autoIdFor = (el: HTMLElement): string => {
       const direct = el.getAttribute('data-automation-id') || '';
       const parent =
         el.closest('[data-automation-id]:not([data-automation-id="form-page"])')?.getAttribute('data-automation-id') || '';
-      if (direct && !WRAPPER_IDS.has(direct)) return direct;
+      if (direct && !WRAPPER_IDS.has(direct) && !direct.startsWith('dateSection')) return direct;
+      const wrapper = el.closest('[data-automation-id^="formField-"]');
+      if (wrapper) return wrapper.getAttribute('data-automation-id')!.slice('formField-'.length);
       // Walk past wrapper widgets to the field-level automation id
       let node: Element | null = el.parentElement;
       while (node) {
@@ -137,6 +141,7 @@ export class WorkdayAdapter implements AtsAdapter {
       if (autoId === 'legalNameSection_lastName') return 'Last Name';
       if (autoId === 'email') return 'Email Address';
       if (autoId === 'phone-number') return 'Phone Number';
+      if (/phone.*country/i.test(autoId)) return 'Country Phone Code';
       if (normAutoId.includes('phone-device-type')) return 'Phone Device Type';
       if (normAutoId.includes('countryregion') || normAutoId.includes('state')) return 'State';
       if (normAutoId.includes('country')) return 'Country';
@@ -154,7 +159,13 @@ export class WorkdayAdapter implements AtsAdapter {
     };
 
     const controls = collectControls(form, doc);
-    return controls.map((control, index) => {
+    const seenDateGroups = new Set<Element>();
+    const fields: FormField[] = [];
+    for (const [index, control] of controls.entries()) {
+      const el = control.element;
+      if (el.matches(':disabled, [aria-disabled="true"], input[type="password"]') || el.closest('[inert]') ||
+          (control.type !== 'file' && !isElementVisible(el))) continue;
+      const wrapper = el.closest('[data-automation-id^="formField-"]');
       const autoId = autoIdFor(control.element);
       const field = describeControl(control, index, doc, {
         idPrefix: 'wd_field',
@@ -176,11 +187,29 @@ export class WorkdayAdapter implements AtsAdapter {
           if (!label || lower === 'select one' || lower === 'select') return friendlyLabel(autoId, name);
           return label;
         },
-        isRequired: (c) => Boolean(c.element.closest('div')?.querySelector('[data-automation-id="requiredStar"]'))
+        isRequired: (c) => Boolean((wrapper || c.element.closest('label, [role="radiogroup"], fieldset'))?.querySelector('[data-automation-id="requiredStar"], [aria-required="true"]'))
       });
+      if (wrapper && el.matches('input[data-automation-id^="dateSection"]')) {
+        if (seenDateGroups.has(wrapper)) continue;
+        const parts: FormField['dateParts'] = {};
+        for (const part of ['year', 'month', 'day'] as const) {
+          const input = wrapper.querySelector<HTMLInputElement>(`input[data-automation-id="dateSection${part}-input" i]`);
+          if (input) parts[part] = input;
+        }
+        if (parts.year) {
+          seenDateGroups.add(wrapper);
+          field.dateParts = parts;
+          field.required ||= Object.values(parts).some(i => i.required);
+          const label = ownText(wrapper.querySelector('legend, label, [data-automation-id="formLabel"]'));
+          field.label = (label && !/^(month|day|year|mm|dd|yyyy)\W*$/i.test(label) ? label : autoId).replace(/\*/g, '').trim();
+        }
+      }
+      if (field.type === 'combobox' && (/^(skills|select skills|type to add skills)$/i.test(field.label) || /select (all|multiple)|check all that apply/i.test(field.label) ||
+          field.optionSource?.getAttribute('aria-multiselectable') === 'true')) field.multiple = true;
       field.isCustomQuestion = !autoId.startsWith('legalNameSection_') && autoId !== 'email' && autoId !== 'phone-number';
-      return field;
-    });
+      fields.push(field);
+    }
+    return fields;
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {
