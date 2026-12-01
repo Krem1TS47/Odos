@@ -1,3 +1,4 @@
+import { ReviewPanelController } from '../../extension/src/content/ui/panel';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   isSafeToAdvance,
@@ -220,7 +221,7 @@ describe('ApplicationRun through a Workday-style wizard', () => {
   it('fills each step, advances, stops at Review, and never clicks Submit', async () => {
     const wizard = mountWizard();
     const sent = mockBackground();
-    const run = new ApplicationRun();
+    const run = new ApplicationRun(ReviewPanelController);
     const status = await run.start();
 
     expect(wizard.submitted).toBe(false);
@@ -246,7 +247,7 @@ describe('ApplicationRun through a Workday-style wizard', () => {
         GET_APPLICATION: { application: app, job },
         GET_SUBMISSION_MARKER: { submittedAt: scenario === 'continuation with a manual submission' ? new Date().toISOString() : null },
       });
-      const run = new ApplicationRun();
+      const run = new ApplicationRun(ReviewPanelController);
       const continuation = { applicationId: app.id, jobId: job.id, adapterId: 'workday', pageIndex: 1, submittedSoFar: {} };
       await run.start(scenario === 'new run' ? undefined : continuation);
       expect(run.stopDecision?.reason).toBe('already_applied');
@@ -263,7 +264,7 @@ describe('ApplicationRun through a Workday-style wizard', () => {
   it('stops on a step with an unanswerable required question, then Continue moves on', async () => {
     const wizard = mountWizard({ requireUnknown: true });
     mockBackground();
-    const run = new ApplicationRun();
+    const run = new ApplicationRun(ReviewPanelController);
     await run.start();
     expect(run.stopDecision?.reason).toBe('needs_input');
     expect(wizard.step).toBe(1);

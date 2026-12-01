@@ -15,6 +15,14 @@ describe('Repo YAML Configuration (config/profile.yaml & config/answers.yaml)', 
   const profileYamlPath = path.resolve(__dirname, '../../config/profile.yaml');
   const answersYamlPath = path.resolve(__dirname, '../../config/answers.yaml');
 
+  it('builds the same complete profile and answers as the dashboard import', () => {
+    const seed = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../extension/src/core/config/bundledConfig.json'), 'utf8'));
+    const config = parseFullYamlConfig(fs.readFileSync(profileYamlPath, 'utf8'), fs.readFileSync(answersYamlPath, 'utf8'));
+    expect(config.warnings).toEqual([]);
+    expect(seed.profile).toEqual(config.profile);
+    expect(seed.answers).toEqual(config.answers);
+  });
+
   it('parses config/profile.yaml accurately', () => {
     const rawYaml = fs.readFileSync(profileYamlPath, 'utf-8');
     const { profile, defaultResumePath } = parseProfileYaml(rawYaml);
@@ -135,5 +143,100 @@ describe('Repo YAML Configuration (config/profile.yaml & config/answers.yaml)', 
 
     const storedAnswers = await repo.listAnswers();
     expect(storedAnswers.length).toBeGreaterThanOrEqual(6);
+  });
+});
+
+describe('Versioned application data in YAML', () => {
+  it('retains every profile field, document role, answer permission and scope', () => {
+    const parsed = parseProfileYaml(`
+schema_version: 2
+contact:
+  full_name: A. Example
+  first_name: Alex
+  last_name: Example
+  pronouns: they/them
+  twitter: "@example"
+  location: Vancouver
+  address: { line1: 123 Example St, line2: Unit 2, city: Vancouver, state: BC, postal_code: V6A 1A1, country: Canada }
+preferences: { availability: Immediately, years_experience: 4, notice_period: Two weeks, salary_expectation: Negotiable, willing_to_relocate: no, cover_letter_template: My letter }
+work_authorization: { authorized_countries: [Canada], requires_sponsorship: null }
+experience:
+  - { id: current, title: Engineer, company: Example, start_date: '2025-01', is_current: true }
+education:
+  - { id: degree, school: University, gpa: 0 }
+resumes:
+  default: resumes/example.pdf
+  files:
+    - { id: example, role: resume, file_name: example.pdf, file_size: 128, is_default: true, uploaded_at: '2026-01-05' }
+    - { id: letter, role: cover_letter, file_name: letter.pdf, file_size: 99, uploaded_at: '2026-01-05' }
+`);
+    expect(parsed.profile.contact.address.postalCode).toBe('V6A 1A1');
+    expect(parsed.profile.workAuthorization.requiresSponsorship).toBeNull();
+    expect(parsed.profile.experience[0].isCurrent).toBe(true);
+    expect(parsed.profile.education[0].gpa).toBe('0');
+    expect(parsed.profile.preferences.willingToRelocate).toBe('no');
+    expect(parsed.profile.resumes[1].role).toBe('cover_letter');
+    expect(parseProfileYaml(exportProfileToYaml(parsed.profile))).toEqual(parsed);
+
+    const answers = parseAnswersYaml(`answers:
+  - { id: custom, category: eligibility, pattern: Can you work here?, answer: false, autofill: 'false', scope: { kind: employer, key: Example } }
+  - { id: custom2, pattern: Can you work here?, answer: 0, autofill: true, scope: { kind: application, key: R123 } }`);
+    expect(answers[0]).toMatchObject({ id: 'custom', answer: 'false', autoFill: false, scope: { kind: 'employer', key: 'Example' } });
+    expect(answers[1].answer).toBe('0');
+    expect(parseAnswersYaml(exportAnswersToYaml(answers))).toEqual(answers);
+  });
+
+  it('migrates unknown sponsorship and legacy current roles and keeps generated IDs stable across reorders', () => {
+    const a = '  - { pattern: Are you available?, answer: Yes }';
+    const b = '  - { pattern: Languages?, answer: English }';
+    const first = parseAnswersYaml(['answers:', a, b].join('\n'));
+    expect(parseAnswersYaml(['answers:', b, a].join('\n'))).toEqual([...first].reverse());
+    expect(parseFullYamlConfig(undefined, ['answers:', a, a].join('\n')).warnings).toHaveLength(1);
+    expect(parseFullYamlConfig('contact: wrong-type').warnings).toHaveLength(1);
+    expect(parseFullYamlConfig(undefined, 'answers: [{pattern: Test?, answer: Yes, scope: { kind: employer }}]').warnings).toHaveLength(1);
+    const legacy = parseProfileYaml('personal: { location: {city: NYC, country: US} }\nexperience: [{company: One, current_role: true}]');
+    expect(legacy.profile.experience[0].isCurrent).toBe(true);
+    expect(legacy.profile.contact.address.city).toBe('NYC');
+    expect(legacy.profile.workAuthorization.requiresSponsorship).toBeNull();
+  });
+
+  it('updates untouched seeds and preserves edits, deletions and partial profiles', async () => {
+    const db = new OdosDatabase('yaml_merge_' + crypto.randomUUID());
+    const repo = new StorageRepository(db);
+    const seed = parseFullYamlConfig('preferences: { availability: Now }', `answers:
+  - { id: a, pattern: First question?, answer: Yes, autofill: true }
+  - { id: b, pattern: Second question?, answer: Yes, autofill: true }
+  - { id: c, pattern: Third question?, answer: Yes, autofill: true }`);
+    await repo.syncFromYamlConfig(seed);
+    const local = await repo.getProfile();
+    local.preferences.availability = '2027-01';
+    await repo.saveProfile(local);
+    await repo.upsertAnswer({ ...seed.answers[0], answer: 'Edited', autoFill: false });
+    await repo.deleteAnswer('c');
+    const update = { ...seed, answers: seed.answers.map(a => ({ ...a, answer: 'Changed upstream' })) };
+    await repo.syncFromYamlConfig(update, false, seed);
+    expect((await repo.getProfile()).preferences.availability).toBe('2027-01');
+    expect(await repo.getAnswer('a')).toMatchObject({ answer: 'Edited', autoFill: false });
+    expect(await repo.getAnswer('b')).toMatchObject({ answer: 'Changed upstream' });
+    expect(await repo.getAnswer('c')).toBeUndefined();
+    await repo.syncFromYamlConfig(update, true);
+    expect((await repo.getProfile()).preferences.availability).toBe('Now');
+    expect(await repo.getAnswer('c')).toMatchObject({ answer: 'Changed upstream' });
+    await db.delete();
+  });
+
+  it('imports metadata only for files that are available and keeps local uploads', async () => {
+    const db = new OdosDatabase('yaml_docs_' + crypto.randomUUID());
+    const repo = new StorageRepository(db);
+    const id = await repo.saveResume(new Blob(['data']), { label: 'Local', fileName: 'local.pdf' });
+    const profile = await repo.getProfile();
+    const doc = { ...profile.resumes[0], role: 'cover_letter' as const, label: 'Updated', isDefault: false };
+    const missing = { ...doc, id: 'absent', fileName: 'other.pdf' };
+    expect(await repo.importYamlConfig({ ...profile, resumes: [doc, missing] }, [])).toEqual(['other.pdf']);
+    expect((await repo.getProfile()).resumes).toEqual([doc]);
+    await repo.importYamlConfig({ ...profile, resumes: [] }, []);
+    expect((await repo.getProfile()).resumes[0]).toMatchObject({ id, label: 'Updated' });
+    expect((await repo.getResumeBlob(id))?.blob.size).toBe(4);
+    await db.delete();
   });
 });

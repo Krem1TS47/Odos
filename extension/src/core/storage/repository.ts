@@ -1,9 +1,17 @@
+import { documentForRole } from '../applicationDocuments';
+import { AnswerContext, answersForContext, sameAnswerScope } from '../answerPolicy';
+import { findBestStoredAnswer, normalizeQuestion, STORED_ANSWER_FLOOR } from '../answerMatcher';
 import { OdosDatabase, db as defaultDb } from './db';
 import {
   Profile,
+  DocumentRole,
+  DocumentRoleSchema,
   ProfileSchema,
   DEFAULT_PROFILE,
   StoredAnswer,
+  StoredAnswerSchema,
+  AnswerScope,
+  AnswerScopeSchema,
   StoredAnswerCategory,
   Job,
   JobSchema,
@@ -91,6 +99,20 @@ export interface ProfileLoadStatus {
   storedVersion?: number;
 }
 
+export interface YamlSeed {
+  defaultResumeName?: string;
+  profile: Profile;
+  answers: StoredAnswer[];
+}
+
+interface BundledYamlSeed extends YamlSeed {
+  defaultResume?: { fileName: string; fileType: string; dataBase64: string } | null;
+}
+
+function sameProfileContent(left: Profile, right: Profile): boolean {
+  return JSON.stringify({ ...ProfileSchema.parse(left), resumes: [] }) === JSON.stringify({ ...ProfileSchema.parse(right), resumes: [] });
+}
+
 export class StorageRepository {
   private db: OdosDatabase;
   private profileLoadStatus: ProfileLoadStatus = { ok: true, issue: null };
@@ -115,7 +137,7 @@ export class StorageRepository {
     const record = await this.db.profile.get('current');
     if (!record) {
       this.profileLoadStatus = { ok: true, issue: null };
-      return DEFAULT_PROFILE;
+      return ProfileSchema.parse(DEFAULT_PROFILE);
     }
     const validated = ProfileSchema.safeParse(record.profile);
     const storedVersion = (record.profile as any)?.schemaVersion;
@@ -130,7 +152,7 @@ export class StorageRepository {
       issue: `Stored profile (schema v${storedVersion ?? '?'}) could not be read: ${firstIssue ? `${firstIssue.path.join('.')} ${firstIssue.message}` : 'invalid shape'}. It was left untouched; saving will overwrite it.`
     };
     console.warn('[Odos] Stored profile failed validation; using defaults without overwriting storage.', validated.error);
-    return DEFAULT_PROFILE;
+    return ProfileSchema.parse(DEFAULT_PROFILE);
   }
 
   /** When the stored profile was last written (dashboard save or YAML sync). */
@@ -148,85 +170,103 @@ export class StorageRepository {
     });
   }
 
-  async syncFromYamlConfig(
-    config: {
-      profile: Profile;
-      answers: StoredAnswer[];
-      defaultResume?: { fileName: string; fileType: string; dataBase64: string };
-    },
-    force = false
-  ): Promise<{ updated: boolean; answersCount: number; hasResume: boolean }> {
-    const current = await this.getProfile();
-    const hasData = current.contact.fullName !== '' || current.contact.email !== '';
-
-    if (hasData && !force) {
-      return { updated: false, answersCount: 0, hasResume: false };
-    }
-
-    // 1. Save Profile (keep resumes already uploaded through the dashboard)
-    const keepResumes = current.resumes;
-    await this.saveProfile({ ...ProfileSchema.parse(config.profile), resumes: keepResumes });
-
-    // 2. Save Stored Answers
-    for (const ans of config.answers) {
-      await this.upsertAnswer(ans);
-    }
-
-    // 3. Save Resume if provided (skip when a resume with the same file name already exists,
-    //    so repeated syncs do not pile up copies)
-    let hasResume = false;
-    const existingResumes = (await this.getProfile()).resumes;
-    if (config.defaultResume && existingResumes.some((r) => r.fileName === config.defaultResume!.fileName)) {
-      hasResume = true;
-    } else if (config.defaultResume && config.defaultResume.dataBase64) {
-      try {
-        const binaryStr = atob(config.defaultResume.dataBase64);
-        const bytes = new Uint8Array(binaryStr.length);
-        for (let i = 0; i < binaryStr.length; i++) {
-          bytes[i] = binaryStr.charCodeAt(i);
-        }
-        const blob = new Blob([bytes], { type: config.defaultResume.fileType || 'application/pdf' });
-        await this.saveResume(blob, {
-          label: config.defaultResume.fileName.replace(/\.[^/.]+$/, ''),
-          fileName: config.defaultResume.fileName,
-          fileType: config.defaultResume.fileType,
-          isDefault: true
-        });
-        hasResume = true;
-      } catch (err) {
-        console.warn('[Odos] Could not decode bundled resume binary:', err);
+  /** YAML carries document metadata. Only restore references backed by local file bytes. */
+  private async mergeYamlDocuments(current: Profile, incoming: Profile) {
+    const documents = new Map(current.resumes.map(doc => [doc.id, doc]));
+    const missingDocuments: string[] = [];
+    for (const doc of incoming.resumes) {
+      if (await this.db.resumeBlobs.where('id').equals(doc.id).count()) {
+        documents.set(doc.id, doc);
+      } else {
+        missingDocuments.push(doc.fileName);
       }
     }
+    const resumes = [...documents.values()];
+    const preferred = incoming.resumes.find(doc => documents.has(doc.id) && doc.isDefault && (doc.role ?? 'resume') === 'resume');
+    if (preferred) resumes.forEach(doc => { doc.isDefault = doc.id === preferred.id; });
+    return { resumes, missingDocuments };
+  }
 
-    return { updated: true, answersCount: config.answers.length, hasResume };
+  async importYamlConfig(profile: Profile | undefined, answers: StoredAnswer[]): Promise<string[]> {
+    return this.db.transaction('rw', [this.db.profile, this.db.answers, this.db.resumeBlobs], async () => {
+      let missingDocuments: string[] = [];
+      if (profile) {
+        const documents = await this.mergeYamlDocuments(await this.getProfile(), profile);
+        missingDocuments = documents.missingDocuments;
+        await this.saveProfile({ ...profile, resumes: documents.resumes });
+      }
+      await this.db.answers.bulkPut(answers.map(answer => StoredAnswerSchema.parse(answer)));
+      return missingDocuments;
+    });
+  }
+
+  /** Dashboard contact/history edits are independent of document uploads in another tab. */
+  async saveProfileDetails(profile: Profile): Promise<void> {
+    await this.db.transaction('rw', this.db.profile, async () => {
+      await this.saveProfile({ ...profile, resumes: (await this.getProfile()).resumes });
+    });
+  }
+
+  async syncFromYamlConfig(config: BundledYamlSeed, force = false, previousSeed?: YamlSeed):
+    Promise<{ updated: boolean; answersCount: number; hasResume: boolean }> {
+    return this.db.transaction('rw', [this.db.profile, this.db.answers, this.db.resumeBlobs], async () => {
+      const current = await this.getProfile();
+      const previous = new Map(previousSeed?.answers.map(answer => [answer.id, StoredAnswerSchema.parse(answer)]));
+      let answersCount = 0;
+      for (const answer of config.answers) {
+        const stored = await this.db.answers.get(answer.id);
+        const oldSeed = previous.get(answer.id);
+        // A missing formerly seeded answer was deleted. An existing answer with
+        // different preferences, text or scope belongs to the applicant.
+        if (force || (!stored && !oldSeed) || (stored && oldSeed && JSON.stringify(StoredAnswerSchema.parse(stored)) === JSON.stringify(oldSeed))) {
+          await this.upsertAnswer(StoredAnswerSchema.parse(answer));
+          answersCount++;
+        }
+      }
+
+      const updated = force || !(await this.getProfileUpdatedAt()) ||
+        Boolean(previousSeed && this.profileLoadStatus.ok && sameProfileContent(current, previousSeed.profile));
+      const profile = ProfileSchema.parse(config.profile);
+      const resumes = updated && (force || !previousSeed) ? (await this.mergeYamlDocuments(current, profile)).resumes : current.resumes;
+      const attachment = config.defaultResume;
+      let hasResume = !!attachment && resumes.some(doc => (doc.role ?? 'resume') === 'resume' && doc.fileName === attachment.fileName);
+      if (updated && attachment && !hasResume && attachment.dataBase64 && (force || attachment.fileName !== previousSeed?.defaultResumeName)) {
+        const saved = profile.resumes.find(doc => (doc.role ?? 'resume') === 'resume' && doc.fileName === attachment.fileName);
+        const data = Uint8Array.from(atob(attachment.dataBase64), ch => ch.charCodeAt(0)).buffer;
+        const id = saved?.id ?? crypto.randomUUID();
+        const isDefault = !resumes.some(doc => (doc.role ?? 'resume') === 'resume' && doc.isDefault);
+        const doc = {
+          id, label: saved?.label ?? attachment.fileName.replace(/\.[^/.]+$/, ''), role: 'resume' as const,
+          fileName: attachment.fileName, fileType: attachment.fileType || 'application/pdf',
+          fileSize: data.byteLength, uploadedAt: saved?.uploadedAt ?? new Date().toISOString(), isDefault
+        };
+        resumes.push(doc);
+        await this.db.resumeBlobs.put({ id, data, fileName: doc.fileName, fileType: doc.fileType });
+        hasResume = true;
+      }
+      if (updated) await this.saveProfile({ ...profile, resumes });
+      return { updated, answersCount, hasResume };
+    });
   }
 
   async saveResume(
     blob: Blob,
-    metadata: { label: string; fileName: string; fileType?: string; isDefault?: boolean }
+    metadata: { label: string; fileName: string; fileType?: string; isDefault?: boolean; role?: DocumentRole }
   ): Promise<string> {
     const id = crypto.randomUUID();
-    const currentProfile = await this.getProfile();
-
-    const resumeMetadata = {
-      id,
-      label: metadata.label,
-      fileName: metadata.fileName,
-      fileType: metadata.fileType || blob.type || 'application/pdf',
-      fileSize: blob.size,
-      isDefault: metadata.isDefault ?? currentProfile.resumes.length === 0,
-      uploadedAt: new Date().toISOString()
-    };
-
-    if (resumeMetadata.isDefault) {
-      currentProfile.resumes.forEach((r) => (r.isDefault = false));
-    }
-
-    currentProfile.resumes.push(resumeMetadata);
-
+    const role = DocumentRoleSchema.parse(metadata.role ?? 'resume');
     const arrayBuffer = await blobToArrayBuffer(blob);
-
     await this.db.transaction('rw', [this.db.profile, this.db.resumeBlobs], async () => {
+      const currentProfile = await this.getProfile();
+      const resumeMetadata = {
+        id, role, label: metadata.label, fileName: metadata.fileName,
+        fileType: metadata.fileType || blob.type || 'application/pdf',
+        fileSize: blob.size,
+        isDefault: role === 'resume' && (metadata.isDefault ?? !documentForRole(currentProfile, undefined, 'resume')),
+        uploadedAt: new Date().toISOString()
+      };
+      if (resumeMetadata.isDefault) currentProfile.resumes.forEach(doc => { doc.isDefault = false; });
+      currentProfile.resumes.push(resumeMetadata);
       await this.saveProfile(currentProfile);
       await this.db.resumeBlobs.put({
         id,
@@ -263,25 +303,39 @@ export class StorageRepository {
   }
 
   async deleteResume(id: string): Promise<void> {
-    const profile = await this.getProfile();
-    profile.resumes = profile.resumes.filter((r) => r.id !== id);
-
-    if (profile.resumes.length > 0 && !profile.resumes.some((r) => r.isDefault)) {
-      profile.resumes[0].isDefault = true;
-    }
-
     await this.db.transaction('rw', [this.db.profile, this.db.resumeBlobs], async () => {
+      const profile = await this.getProfile();
+      profile.resumes = profile.resumes.filter(doc => doc.id !== id);
+      const next = documentForRole(profile, undefined, 'resume');
+      if (next) next.isDefault = true;
       await this.saveProfile(profile);
       await this.db.resumeBlobs.delete(id);
     });
   }
 
   async setDefaultResume(id: string): Promise<void> {
-    const profile = await this.getProfile();
-    profile.resumes.forEach((r) => {
-      r.isDefault = r.id === id;
+    await this.db.transaction('rw', this.db.profile, async () => {
+      const profile = await this.getProfile();
+      if (!documentForRole(profile, { resume: id }, 'resume')) throw new Error('Choose a saved résumé.');
+      profile.resumes.forEach(doc => { doc.isDefault = doc.id === id; });
+      await this.saveProfile(profile);
     });
-    await this.saveProfile(profile);
+  }
+
+  async setApplicationDocument(applicationId: string, role: DocumentRole, documentId: string | null): Promise<Application> {
+    DocumentRoleSchema.parse(role);
+    return this.db.transaction('rw', [this.db.profile, this.db.applications, this.db.resumeBlobs], async () => {
+      const application = await this.db.applications.get(applicationId);
+      if (application?.status !== 'prefilled') throw new Error('This application is no longer open for autofill.');
+      const selections = { ...application.documentSelections, [role]: documentId };
+      if (documentId !== null && (!documentForRole(await this.getProfile(), selections, role) || !await this.db.resumeBlobs.where(':id').equals(documentId).count())) {
+        throw new Error('Choose a saved file for this document type.');
+      }
+      application.documentSelections = selections;
+      if (role === 'resume') application.resumeId = documentId ?? undefined;
+      await this.db.applications.put(application);
+      return application;
+    });
   }
 
   // ==========================================
@@ -323,61 +377,54 @@ export class StorageRepository {
     return existing;
   }
 
-  /**
-   * Learning loop entry point: remembers an answer for a question seen on a form.
-   * With `answerId`, the question becomes another pattern of that answer; otherwise a new
-   * stored answer is created (or an identical existing answer gains the pattern).
-   */
+  /** Store a correction for this question and scope. Other meanings of “Yes” keep their own records. */
   async rememberAnswer(input: {
     question: string;
     answer: string;
     answerId?: string;
     category?: StoredAnswerCategory;
     autoFill?: boolean;
+    scope?: AnswerScope;
   }): Promise<StoredAnswer> {
+    const scope = AnswerScopeSchema.optional().parse(input.scope);
     const question = input.question.trim();
-    const answerText = input.answer.trim();
-    if (!question || !answerText) throw new Error('Question and answer are required');
+    const answer = input.answer.trim();
+    if (!question || !answer) throw new Error('Question and answer are required');
+    const isQuestion = (pattern: string) => normalizeQuestion(pattern) === normalizeQuestion(question);
+    return this.db.transaction('rw', this.db.answers, async () => {
+      const records = await this.db.answers.toArray();
+      const scoped = records.filter(record => sameAnswerScope(record.scope, scope));
+      const original = records.find(record => record.id === input.answerId);
+      const exact = scoped.filter(record => record.questionPatterns.some(isQuestion));
+      // Reuse an existing row when the value still applies to all of its aliases.
+      const target = scoped.find(record => record.id === input.answerId && record.answer === answer)
+        ?? exact.find(record => record.answer === answer || record.questionPatterns.every(isQuestion));
 
-    if (input.answerId) {
-      const updated = await this.addPatternToAnswer(input.answerId, question);
-      if (updated) return updated;
-    }
-
-    const all = await this.db.answers.toArray();
-    const same = all.find((a) => a.answer.trim().toLowerCase() === answerText.toLowerCase() && (!input.category || a.category === input.category));
-    if (same) {
-      const updated = await this.addPatternToAnswer(same.id, question);
-      if (updated) return updated;
-    }
-
-    const created: StoredAnswer = {
-      id: crypto.randomUUID(),
-      questionPatterns: [question],
-      category: input.category || guessAnswerCategory(question),
-      answer: answerText,
-      autoFill: input.autoFill ?? true
-    };
-    await this.db.answers.put(created);
-    return created;
+      // A changed answer to one phrasing must not replace unrelated aliases or broader scopes.
+      for (const record of exact) {
+        if (record.id === target?.id) continue;
+        const remaining = record.questionPatterns.filter(pattern => !isQuestion(pattern));
+        if (remaining.length) await this.db.answers.put({ ...record, questionPatterns: remaining });
+        else await this.db.answers.delete(record.id);
+      }
+      const patterns = target?.questionPatterns || [];
+      const saved: StoredAnswer = {
+        id: target?.id || crypto.randomUUID(),
+        questionPatterns: patterns.some(isQuestion) ? patterns : [...patterns, question],
+        category: input.category || target?.category || original?.category || guessAnswerCategory(question),
+        answer,
+        autoFill: input.autoFill ?? target?.autoFill ?? original?.autoFill ?? true,
+        scope
+      };
+      await this.db.answers.put(saved);
+      return saved;
+    });
   }
 
-  /**
-   * Find matching stored answer by checking pattern inclusion or equality.
-   */
-  async findMatchingAnswer(questionText: string): Promise<StoredAnswer | null> {
-    const normQ = questionText.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim();
-    const answers = await this.db.answers.toArray();
-
-    for (const ans of answers) {
-      for (const pattern of ans.questionPatterns) {
-        const normPattern = pattern.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim();
-        if (normQ === normPattern || normQ.includes(normPattern) || normPattern.includes(normQ)) {
-          return ans;
-        }
-      }
-    }
-    return null;
+  async findMatchingAnswer(questionText: string, context?: AnswerContext): Promise<StoredAnswer | null> {
+    const candidates = answersForContext(await this.db.answers.toArray(), context);
+    const match = findBestStoredAnswer(questionText, candidates);
+    return match && match.score >= STORED_ANSWER_FLOOR ? match.answer : null;
   }
 
   // ==========================================
@@ -414,8 +461,8 @@ export class StorageRepository {
     return latest && withArchiveDate(latest);
   }
 
-  async prepareApplication(input: { company: string; title: string; url: string; descriptionText?: string; resumeId?: string }): Promise<PreparedApplication> {
-    const { company, title, url, descriptionText, resumeId } = input;
+  async prepareApplication(input: { company: string; title: string; url: string; location?: string; descriptionText?: string; resumeId?: string }): Promise<PreparedApplication> {
+    const { company, title, url, location, descriptionText, resumeId } = input;
     return this.db.transaction('rw', this.db.jobs, this.db.applications, this.db.applicationAudits, async () => {
       const duplicate = await this.checkDuplicateApplication(input);
       if (duplicate.isDuplicate) {
@@ -426,8 +473,11 @@ export class StorageRepository {
       let job = await (isSharedJobUrl(canonicalUrl) ? jobs.filter(j => samePostingRole(input, j)) : jobs).first();
       const isDuplicate = Boolean(job);
       if (!job) {
-        job = JobSchema.parse({ company, title, url, descriptionText, canonicalUrl, dedupeKey: generateDedupeKey(company, title, url) });
+        job = JobSchema.parse({ company, title, url, location, descriptionText, canonicalUrl, dedupeKey: generateDedupeKey(company, title, url) });
         await this.db.jobs.add(job);
+      } else if (location && !job.location) {
+        await this.db.jobs.update(job.id, { location });
+        job.location = location;
       }
       const existing = await this.getApplicationByJobId(job.id);
       const application = existing?.status === 'prefilled' ? existing : await this.createPrefilledApplication(job.id, resumeId);
@@ -705,25 +755,19 @@ export function compareWithBundled(
   storedAnswers: StoredAnswer[],
   bundled: { profile: Profile; answers: StoredAnswer[]; defaultResume?: { fileName: string } | null }
 ): YamlDriftReport {
-  const b = ProfileSchema.parse(bundled.profile);
+  const original = ProfileSchema.parse(stored);
+  const seed = ProfileSchema.parse(bundled.profile);
   const differences: string[] = [];
-  const c1 = stored.contact;
-  const c2 = b.contact;
-  for (const k of ['firstName', 'lastName', 'email', 'phone', 'location', 'linkedin', 'github', 'website'] as const) {
-    if ((c1[k] || '') !== (c2[k] || '')) differences.push(`contact.${k}`);
+  for (const key of Object.keys(seed.contact) as Array<keyof Profile['contact']>) {
+    if (JSON.stringify(original.contact[key]) !== JSON.stringify(seed.contact[key])) differences.push(`contact.${key}`);
   }
-  if (JSON.stringify(stored.workAuthorization) !== JSON.stringify(b.workAuthorization)) differences.push('work authorization');
-  const schools = (p: Profile) => p.education.map((e) => `${e.school}|${e.degree}|${e.field}`).join(';');
-  if (schools(stored) !== schools(b)) differences.push('education');
-  const jobs = (p: Profile) => p.experience.map((e) => `${e.company}|${e.title}`).join(';');
-  if (jobs(stored) !== jobs(b)) differences.push('experience');
-  const storedById = new Map(storedAnswers.map((a) => [a.id, a]));
-  const missing = bundled.answers.filter((a) => {
-    const s = storedById.get(a.id);
-    return !s || s.answer !== a.answer || s.questionPatterns.join('|') !== a.questionPatterns.join('|');
-  });
+  for (const key of ['workAuthorization', 'preferences', 'education', 'experience', 'skills'] as const) {
+    if (JSON.stringify(original[key]) !== JSON.stringify(seed[key])) differences.push(key === 'workAuthorization' ? 'work authorization' : key);
+  }
+  const storedById = new Map(storedAnswers.map(a => [a.id, StoredAnswerSchema.parse(a)]));
+  const missing = bundled.answers.filter(a => JSON.stringify(storedById.get(a.id)) !== JSON.stringify(StoredAnswerSchema.parse(a)));
   if (missing.length > 0) differences.push(`${missing.length} stored answer(s)`);
-  if (bundled.defaultResume && !stored.resumes.some((r) => r.fileName === bundled.defaultResume!.fileName)) {
+  if (bundled.defaultResume && !stored.resumes.some(r => (r.role ?? 'resume') === 'resume' && r.fileName === bundled.defaultResume!.fileName)) {
     differences.push('resume');
   }
   return { drifted: differences.length > 0, differences };

@@ -1,9 +1,8 @@
-import { build } from 'vite';
+import { build, runnerImport } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
-import YAML from 'yaml';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -15,135 +14,35 @@ const outDir = path.resolve(rootDir, 'extension/dist');
 /**
  * Pre-processes repo YAML configuration into a bundled seed JSON asset.
  */
-function prepareYamlConfiguration() {
+async function prepareYamlConfiguration() {
   console.log('📋 Step 0: Processing repo YAML configuration...');
 
-  // 1. Profile YAML
-  const profilePath = path.resolve(rootDir, 'config/profile.yaml');
-
-  let profile = {
-    schemaVersion: 1,
-    contact: { fullName: '', firstName: '', lastName: '', email: '', phone: '', location: '', linkedin: '', github: '', website: '' },
-    workAuthorization: { authorizedCountries: [], requiresSponsorship: false },
-    education: [],
-    experience: [],
-    skills: [],
-    resumes: []
+  const { module: { parseFullYamlConfig } } = await runnerImport(path.join(rootDir, 'extension/src/core/config/yamlConfigLoader.ts'));
+  const readConfig = name => {
+    const source = path.join(rootDir, 'config', name);
+    return fs.existsSync(source) ? fs.readFileSync(source, 'utf8') : undefined;
   };
-
-  let defaultResumeRelPath = '';
-
-  if (fs.existsSync(profilePath)) {
-    const raw = YAML.parse(fs.readFileSync(profilePath, 'utf-8')) || {};
-    const contactRaw = raw.contact || raw.personal || {};
-    const firstName = contactRaw.first_name || contactRaw.firstName || '';
-    const lastName = contactRaw.last_name || contactRaw.lastName || '';
-    const fullName = (contactRaw.full_name || contactRaw.fullName || `${firstName} ${lastName}`).trim();
-
-    let locationStr = '';
-    if (typeof contactRaw.location === 'object' && contactRaw.location !== null) {
-      locationStr = [contactRaw.location.city, contactRaw.location.state, contactRaw.location.country].filter(Boolean).join(', ');
-    } else if (typeof contactRaw.location === 'string') {
-      locationStr = contactRaw.location;
-    }
-
-    const phone = contactRaw.phone ? `${contactRaw.area || ''}${contactRaw.phone}`.trim() : '';
-
-    const workAuthRaw = raw.work_authorization || raw.workAuthorization || {};
-    const countries = workAuthRaw.authorized_countries || workAuthRaw.authorized_to_work_in || workAuthRaw.authorizedCountries || [];
-
-    profile = {
-      schemaVersion: 1,
-      contact: {
-        fullName,
-        firstName,
-        lastName,
-        email: contactRaw.email || '',
-        phone,
-        location: locationStr,
-        linkedin: contactRaw.linkedin || '',
-        github: contactRaw.github || '',
-        website: contactRaw.website || contactRaw.portfolio || ''
-      },
-      workAuthorization: {
-        authorizedCountries: Array.isArray(countries) ? countries.map(String) : [],
-        requiresSponsorship: Boolean(workAuthRaw.requires_sponsorship ?? workAuthRaw.requiresSponsorship ?? false)
-      },
-      education: Array.isArray(raw.education)
-        ? raw.education.map((edu, i) => ({
-            id: edu.id || `edu_${i + 1}`,
-            school: edu.school || '',
-            degree: edu.degree || '',
-            field: edu.field || '',
-            startDate: edu.start_date || edu.startDate || edu.start || '',
-            endDate: edu.end_date || edu.endDate || edu.end || '',
-            gpa: edu.gpa ? String(edu.gpa) : ''
-          }))
-        : [],
-      experience: Array.isArray(raw.experience)
-        ? raw.experience.map((exp, i) => ({
-            id: exp.id || `exp_${i + 1}`,
-            company: exp.company || '',
-            title: exp.title || '',
-            startDate: exp.start_date || exp.startDate || exp.start || '',
-            endDate: exp.end_date || exp.endDate || exp.end || '',
-            summary: exp.summary || ''
-          }))
-        : [],
-      skills: Array.isArray(raw.skills) ? raw.skills.map(String) : [],
-      resumes: []
-    };
-
-    if (raw.resumes && typeof raw.resumes === 'object' && raw.resumes.default) {
-      defaultResumeRelPath = raw.resumes.default;
-    }
-  }
-
-  // 2. Answers YAML
-  const answersPath = path.resolve(rootDir, 'config/answers.yaml');
-
-  const answers = [];
-  if (fs.existsSync(answersPath)) {
-    const raw = YAML.parse(fs.readFileSync(answersPath, 'utf-8')) || {};
-    if (Array.isArray(raw.answers)) {
-      raw.answers.forEach((item, i) => {
-        if (!item || typeof item !== 'object') return;
-        const patterns = Array.isArray(item.patterns)
-          ? item.patterns.map(String)
-          : item.pattern
-          ? [String(item.pattern)]
-          : [];
-        if (patterns.length === 0) return;
-
-        answers.push({
-          id: item.id || `ans_${i + 1}`,
-          questionPatterns: patterns,
-          category: ['eligibility', 'demographic', 'motivation', 'logistics', 'other'].includes(item.category)
-            ? item.category
-            : 'other',
-          answer: String(item.answer || ''),
-          autoFill: Boolean(item.autofill ?? item.autoFill ?? false)
-        });
-      });
-    }
-  }
+  const { profile, answers, defaultResumePath: defaultResumeRelPath, warnings } =
+    parseFullYamlConfig(readConfig('profile.yaml'), readConfig('answers.yaml'));
+  if (warnings.length) throw new Error(warnings.join('\n'));
 
   // 3. Default Resume binary
   let defaultResume = null;
   const candidateResumePaths = [
     defaultResumeRelPath ? path.resolve(rootDir, 'config', defaultResumeRelPath) : null,
-    defaultResumeRelPath ? path.resolve(rootDir, defaultResumeRelPath) : null,
-    path.resolve(rootDir, 'config/resumes/Benjamin_Ching_Resume.pdf')
+    defaultResumeRelPath ? path.resolve(rootDir, defaultResumeRelPath) : null
   ].filter(Boolean);
 
   for (const p of candidateResumePaths) {
     if (p && fs.existsSync(p) && fs.statSync(p).isFile()) {
       const fileName = path.basename(p);
+      const metadata = profile.resumes.find(doc => doc.fileName === fileName);
+      if (metadata?.role && metadata.role !== 'resume') throw new Error('resumes.default must refer to a résumé.');
       const fileBuffer = fs.readFileSync(p);
       const base64 = fileBuffer.toString('base64');
       defaultResume = {
         fileName,
-        fileType: 'application/pdf',
+        fileType: metadata?.fileType || ({ '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })[path.extname(fileName).toLowerCase()] || 'application/octet-stream',
         fileSize: fileBuffer.length,
         dataBase64: base64
       };
@@ -151,6 +50,8 @@ function prepareYamlConfiguration() {
       break;
     }
   }
+
+  if (defaultResumeRelPath && !defaultResume) console.warn('   Configured default résumé was not found.');
 
   const bundledConfig = {
     profile,
@@ -174,6 +75,9 @@ function prepareYamlConfiguration() {
 }
 
 async function runBuild() {
+  // The TypeScript seed loader uses Vite's module runner, which otherwise
+  // initializes NODE_ENV as development before the production bundle starts.
+  process.env.NODE_ENV ??= 'production';
   console.log('🚀 Building Odos Extension...');
 
   // Ensure clean output directory
@@ -183,7 +87,7 @@ async function runBuild() {
   fs.mkdirSync(outDir, { recursive: true });
 
   // Step 0: Process YAML files into bundledConfig.json
-  const bundledConfig = prepareYamlConfiguration();
+  const bundledConfig = await prepareYamlConfiguration();
 
   const alias = {
     '@core': path.resolve(rootDir, 'extension/src/core'),
@@ -229,28 +133,22 @@ async function runBuild() {
     }
   });
 
-  // Step 2: Build Content Script (Self-contained IIFE, no code splitting)
-  console.log('\n📦 Step 2: Building Content Script (IIFE)...');
-  await build({
-    root: path.resolve(rootDir, 'extension'),
-    resolve: { alias },
-    define,
-    build: {
-      outDir,
-      emptyOutDir: false,
-      lib: {
-        entry: path.resolve(rootDir, 'extension/src/content/index.ts'),
-        name: 'OdosContent',
-        formats: ['iife'],
-        fileName: () => 'content.js'
-      },
-      rollupOptions: {
-        output: {
-          extend: true
-        }
+  // Load the review UI only for a requested fill, in the frame that owns the application.
+  for (const [name, entry, file] of [
+    ['OdosContent', 'index.ts', 'content.js'],
+    ['OdosReview', 'ui/panel.ts', 'review-panel.js']
+  ]) {
+    await build({
+      root: path.resolve(rootDir, 'extension'),
+      resolve: { alias },
+      define,
+      build: {
+        outDir,
+        emptyOutDir: false,
+        lib: { entry: path.resolve(rootDir, 'extension/src/content', entry), name, formats: ['iife'], fileName: () => file }
       }
-    }
-  });
+    });
+  }
 
   // Step 3: Copy manifest.json & public static assets
   console.log('\n📄 Step 3: Copying manifest and assets...');
@@ -279,15 +177,15 @@ async function runBuild() {
   }
 
   // Step 4: Verify Content Script Performance Budget (< 50 KB gzipped)
-  const contentPath = path.resolve(outDir, 'content.js');
-  if (fs.existsSync(contentPath)) {
+  for (const file of ['content.js', 'review-panel.js']) {
+    const contentPath = path.resolve(outDir, file);
     const rawBytes = fs.readFileSync(contentPath);
     const gzipped = zlib.gzipSync(rawBytes);
     const rawKb = (rawBytes.length / 1024).toFixed(2);
     const gzipKb = (gzipped.length / 1024).toFixed(2);
 
     console.log(`\n📊 Performance Budget Check:`);
-    console.log(`   Content script raw: ${rawKb} KB`);
+    console.log(`   ${file} raw: ${rawKb} KB`);
     console.log(`   Content script gzipped: ${gzipKb} KB (Budget: < 50 KB)`);
 
     if (gzipped.length > 50 * 1024) {

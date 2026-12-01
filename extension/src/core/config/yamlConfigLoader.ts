@@ -1,5 +1,5 @@
 import YAML from 'yaml';
-import { Profile, ProfileSchema, StoredAnswer, StoredAnswerCategory } from '../models';
+import { Profile, ProfileSchema, StoredAnswer, StoredAnswerCategorySchema, StoredAnswerSchema } from '../models';
 
 export interface ParsedYamlConfig {
   profile: Profile;
@@ -8,208 +8,166 @@ export interface ParsedYamlConfig {
   warnings: string[];
 }
 
-/**
- * Parses and validates profile.yaml content.
- */
-export function parseProfileYaml(yamlStr: string): { profile: Profile; defaultResumePath?: string } {
-  const raw = YAML.parse(yamlStr);
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Invalid YAML format: expected an object.');
+function parseDocument(text: string): Record<string, any> {
+  const obj = YAML.parse(text);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error('Expected a YAML mapping.');
   }
+  return obj;
+}
 
-  // Support `contact` key (or fallback to `personal`)
-  const contactRaw = raw.contact || raw.personal || {};
-  const firstName = contactRaw.first_name || contactRaw.firstName || '';
-  const lastName = contactRaw.last_name || contactRaw.lastName || '';
-  const fullName = (contactRaw.full_name || contactRaw.fullName || `${firstName} ${lastName}`).trim();
+// Both dashboard exports and hand-written, snake_case configuration use the
+// versioned model validators below. Normalize keys, not applicant-supplied text.
+function camelKeys(record: Record<string, any> = {}): Record<string, any> {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Expected a mapping of named fields.');
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [
+    key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()), value
+  ]));
+}
 
-  let locationStr = '';
-  if (typeof contactRaw.location === 'object' && contactRaw.location !== null) {
-    const parts = [contactRaw.location.city, contactRaw.location.state, contactRaw.location.country].filter(Boolean);
-    locationStr = parts.join(', ');
-  } else if (typeof contactRaw.location === 'string') {
-    locationStr = contactRaw.location;
+function rows(items: unknown, name: string): Record<string, any>[] {
+  if (items === undefined) return [];
+  if (!Array.isArray(items) || items.some(x => !x || typeof x !== 'object' || Array.isArray(x))) {
+    throw new Error(`Expected a list of ${name} records.`);
   }
+  return items.map(camelKeys);
+}
 
-  const phoneNum = contactRaw.phone || '';
-  const areaCode = contactRaw.area || '';
-  const formattedPhone = phoneNum ? `${areaCode}${phoneNum}`.trim() : '';
+function booleanValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  if (/^(true|yes)$/i.test(value.trim())) return true;
+  if (/^(false|no)$/i.test(value.trim())) return false;
+  return value; // Let schema validation report unrecognized input.
+}
 
-  const contact = {
-    fullName,
-    firstName,
-    lastName,
-    email: contactRaw.email || '',
-    phone: formattedPhone,
-    location: locationStr,
-    linkedin: contactRaw.linkedin || '',
-    github: contactRaw.github || '',
-    website: contactRaw.website || contactRaw.portfolio || ''
-  };
+function rowId(prefix: string, identity: unknown[]): string {
+  // A repeat import or a reordered file should refer to the same record.
+  // Explicit IDs (including the shipped legacy IDs) take precedence.
+  const key = JSON.stringify(identity).normalize('NFC').toLowerCase();
+  let hash = 14695981039346656037n;
+  for (const char of key) {
+    hash ^= BigInt(char.codePointAt(0)!);
+    hash = BigInt.asUintN(64, hash * 1099511628211n);
+  }
+  return `${prefix}_${hash.toString(16)}`;
+}
 
-  // Work Authorization
-  const workAuthRaw = raw.work_authorization || raw.workAuthorization || {};
-  const countries = workAuthRaw.authorized_countries || workAuthRaw.authorized_to_work_in || workAuthRaw.authorizedCountries || [];
-  const requiresSponsorship = Boolean(workAuthRaw.requires_sponsorship ?? workAuthRaw.requiresSponsorship ?? false);
+function uniqueIds<T extends { id: string }>(items: T[], name: string): T[] {
+  if (new Set(items.map(x => x.id)).size !== items.length) {
+    throw new Error(`Duplicate ${name} identity. Give each record a unique id.`);
+  }
+  return items;
+}
 
-  const workAuthorization = {
-    authorizedCountries: Array.isArray(countries) ? countries.map(String) : [],
-    requiresSponsorship
-  };
+export function parseProfileYaml(text: string): { profile: Profile; defaultResumePath?: string } {
+  const raw = camelKeys(parseDocument(text));
+  if (!['contact', 'personal', 'workAuthorization', 'preferences', 'education', 'experience', 'skills', 'resumes'].some(key => key in raw)) {
+    throw new Error('Expected profile fields such as contact, education, or preferences.');
+  }
+  const contact = camelKeys(raw.contact ?? raw.personal);
+  const location = contact.location;
+  if (location && typeof location === 'object') {
+    contact.location = [location.city, location.state, location.country].filter(Boolean).join(', ');
+    contact.address ??= location;
+  }
+  if (contact.address) {
+    contact.address = camelKeys(contact.address);
+    if (contact.address.postalCode != null) contact.address.postalCode = String(contact.address.postalCode);
+  }
+  contact.fullName ??= [contact.firstName, contact.lastName].filter(Boolean).join(' ');
+  if (contact.phone != null) contact.phone = `${contact.area ?? ''}${contact.phone}`.trim();
+  contact.website ??= contact.portfolio;
 
-  // Education
-  const educationRaw = Array.isArray(raw.education) ? raw.education : [];
-  const education = educationRaw.map((edu: any) => ({
-    id: edu.id || crypto.randomUUID(),
-    school: edu.school || '',
-    degree: edu.degree || '',
-    field: edu.field || '',
-    startDate: edu.start_date || edu.startDate || edu.start || '',
-    endDate: edu.end_date || edu.endDate || edu.end || '',
-    gpa: edu.gpa ? String(edu.gpa) : ''
+  const auth = camelKeys(raw.workAuthorization);
+  const preferences = camelKeys(raw.preferences);
+  if (preferences.yearsExperience != null) preferences.yearsExperience = String(preferences.yearsExperience);
+  if (preferences.salaryExpectation != null) preferences.salaryExpectation = String(preferences.salaryExpectation);
+  if (typeof preferences.willingToRelocate === 'boolean') preferences.willingToRelocate = preferences.willingToRelocate ? 'yes' : 'no';
+
+  const education = rows(raw.education, 'education').map(edu => ({
+    ...edu,
+    id: edu.id || rowId('edu', [edu.school, edu.degree, edu.field, edu.startDate ?? edu.start]),
+    startDate: edu.startDate ?? edu.start,
+    endDate: edu.endDate ?? edu.end,
+    gpa: edu.gpa == null ? undefined : String(edu.gpa)
+  }));
+  const experience = rows(raw.experience, 'experience').map(exp => ({
+    ...exp,
+    id: exp.id || rowId('exp', [exp.company, exp.title, exp.startDate ?? exp.start]),
+    startDate: exp.startDate ?? exp.start,
+    endDate: exp.endDate ?? exp.end,
+    isCurrent: booleanValue(exp.isCurrent ?? exp.currentRole)
   }));
 
-  // Experience
-  const expRaw = Array.isArray(raw.experience) ? raw.experience : [];
-  const experience = expRaw.map((exp: any) => ({
-    id: exp.id || crypto.randomUUID(),
-    company: exp.company || '',
-    title: exp.title || '',
-    startDate: exp.start_date || exp.startDate || exp.start || '',
-    endDate: exp.end_date || exp.endDate || exp.end || '',
-    summary: exp.summary || ''
+  if (raw.resumes != null && typeof raw.resumes !== 'object') throw new Error('Expected a resumes mapping or list.');
+  const resumes = rows(Array.isArray(raw.resumes) ? raw.resumes : raw.resumes?.files, 'document').map(doc => ({
+    ...doc, id: doc.id || rowId('doc', [doc.fileName, doc.role ?? 'resume', doc.label])
   }));
-
-  // Skills
-  const skills = Array.isArray(raw.skills) ? raw.skills.map(String) : [];
-
-  // Default Resume path from YAML
-  let defaultResumePath: string | undefined = undefined;
-  if (raw.resumes && typeof raw.resumes === 'object') {
-    if (typeof raw.resumes.default === 'string') {
-      defaultResumePath = raw.resumes.default;
-    }
-  }
-
-  // Assembled in the v1 shape; ProfileSchema migrates it to the current version.
-  const profile = {
-    schemaVersion: 1,
+  const profile = ProfileSchema.parse({
+    schemaVersion: raw.schemaVersion,
     contact,
-    workAuthorization,
-    education,
-    experience,
-    skills,
-    resumes: []
-  };
-
-  const validated = ProfileSchema.parse(profile);
-  return { profile: validated, defaultResumePath };
+    preferences,
+    workAuthorization: {
+      authorizedCountries: auth.authorizedCountries ?? auth.authorizedToWorkIn,
+      requiresSponsorship: booleanValue(auth.requiresSponsorship)
+    },
+    education: uniqueIds(education, 'education'),
+    experience: uniqueIds(experience, 'experience'),
+    skills: raw.skills,
+    resumes: uniqueIds(resumes, 'document')
+  });
+  const defaultResumePath = raw.resumes?.default;
+  if (defaultResumePath !== undefined && typeof defaultResumePath !== 'string') {
+    throw new Error('Expected resumes.default to be a file path.');
+  }
+  return { profile, defaultResumePath };
 }
 
-/**
- * Parses and validates answers.yaml content.
- */
-export function parseAnswersYaml(yamlStr: string): StoredAnswer[] {
-  const raw = YAML.parse(yamlStr);
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Invalid YAML format: expected an object.');
-  }
-
-  const answers: StoredAnswer[] = [];
-
-  // New structured array format: `answers: [ { category, patterns, answer, autofill } ]`
-  if (Array.isArray(raw.answers)) {
-    for (const item of raw.answers) {
-      if (!item || typeof item !== 'object') continue;
-
-      const category: StoredAnswerCategory =
-        ['eligibility', 'demographic', 'motivation', 'logistics', 'other'].includes(item.category)
-          ? item.category
-          : 'other';
-
-      const patterns = Array.isArray(item.patterns)
-        ? item.patterns.map(String).filter(Boolean)
-        : item.pattern
-        ? [String(item.pattern)]
-        : [];
-
-      if (patterns.length === 0) continue;
-
-      answers.push({
-        id: item.id || crypto.randomUUID(),
-        questionPatterns: patterns,
-        category,
-        answer: String(item.answer || ''),
-        autoFill: Boolean(item.autofill ?? item.autoFill ?? false)
-      });
+export function parseAnswersYaml(text: string): StoredAnswer[] {
+  const raw = parseDocument(text);
+  const legacy = [
+    ['how_did_you_hear', ['How did you hear about this role?', 'How did you hear about us?'], 'logistics', true],
+    ['why_interested_template', ['Why are you interested in this position?'], 'motivation', false],
+    ['strengths', ['What are your greatest strengths?'], 'motivation', false],
+    ['biggest_achievement', ['What is your greatest accomplishment?'], 'motivation', false]
+  ] as const;
+  if (!('answers' in raw) && !legacy.some(([key]) => key in raw)) throw new Error('Expected a list named answers.');
+  const items = 'answers' in raw ? rows(raw.answers, 'answer') : legacy.flatMap(([key, patterns, category, autofill]) =>
+    typeof raw[key] === 'string' && raw[key].trim() ? [{ patterns, category, answer: raw[key].trim(), autofill }] : []
+  );
+  const answers = items.map((item: Record<string, any>) => {
+    const patterns = item.patterns ?? item.questionPatterns ?? (item.pattern ? [item.pattern] : []);
+    const category = StoredAnswerCategorySchema.safeParse(item.category);
+    if (!Array.isArray(patterns) || !patterns.length || patterns.some(p => typeof p !== 'string' || !p.trim())) {
+      throw new Error('Each answer needs at least one nonempty question pattern.');
     }
-    return answers;
-  }
-
-  // Fallback support for flat YAML keys
-  const addAnswer = (
-    patterns: string[],
-    answer: string,
-    category: StoredAnswerCategory,
-    autoFill: boolean
-  ) => {
-    if (!answer || typeof answer !== 'string' || !answer.trim()) return;
-    answers.push({
-      id: crypto.randomUUID(),
+    return StoredAnswerSchema.parse({
+      id: item.id || rowId('ans', [[...patterns].map(p => p.trim().toLowerCase()).sort(), item.scope?.kind, item.scope?.key]),
       questionPatterns: patterns,
-      category,
-      answer: answer.trim(),
-      autoFill
+      category: category.success ? category.data : 'other',
+      answer: String(item.answer ?? ''),
+      autoFill: booleanValue(item.autofill ?? item.autoFill),
+      scope: item.scope
     });
-  };
-
-  if (raw.how_did_you_hear) {
-    addAnswer(['How did you hear about this role?', 'How did you hear about us?'], raw.how_did_you_hear, 'logistics', true);
-  }
-  if (raw.why_interested_template) {
-    addAnswer(['Why are you interested in this position?'], raw.why_interested_template, 'motivation', false);
-  }
-  if (raw.strengths) {
-    addAnswer(['What are your greatest strengths?'], raw.strengths, 'motivation', false);
-  }
-  if (raw.biggest_achievement) {
-    addAnswer(['What is your greatest accomplishment?'], raw.biggest_achievement, 'motivation', false);
-  }
-
-  return answers;
+  });
+  return uniqueIds(answers, 'answer');
 }
 
-/**
- * Parses both profile and answers YAML files into complete application configuration.
- */
-export function parseFullYamlConfig(profileYamlStr?: string, answersYamlStr?: string): ParsedYamlConfig {
-  const warnings: string[] = [];
-  let profile: Profile = ProfileSchema.parse({});
-  let defaultResumePath: string | undefined = undefined;
-
-  if (profileYamlStr) {
+export function parseFullYamlConfig(profileText?: string, answersText?: string): ParsedYamlConfig {
+  const result: ParsedYamlConfig = { profile: ProfileSchema.parse({}), answers: [], warnings: [] };
+  if (profileText !== undefined) {
     try {
-      const parsed = parseProfileYaml(profileYamlStr);
-      profile = parsed.profile;
-      defaultResumePath = parsed.defaultResumePath;
-    } catch (err: any) {
-      warnings.push(`Profile YAML error: ${err.message}`);
+      Object.assign(result, parseProfileYaml(profileText));
+    } catch (error) {
+      result.warnings.push(`Profile YAML error: ${error instanceof Error ? error.message : error}`);
     }
   }
-
-  let answers: StoredAnswer[] = [];
-  if (answersYamlStr) {
+  if (answersText !== undefined) {
     try {
-      answers = parseAnswersYaml(answersYamlStr);
-    } catch (err: any) {
-      warnings.push(`Answers YAML error: ${err.message}`);
+      result.answers = parseAnswersYaml(answersText);
+    } catch (error) {
+      result.warnings.push(`Answers YAML error: ${error instanceof Error ? error.message : error}`);
     }
   }
-
-  return {
-    profile,
-    answers,
-    defaultResumePath,
-    warnings
-  };
+  return result;
 }

@@ -1,3 +1,4 @@
+import { ReviewPanelController } from '../../extension/src/content/ui/panel';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkdayAdapter } from '../../extension/src/content/adapters/workday';
 import { ApplicationRun } from '../../extension/src/content/run/applicationRun';
@@ -32,7 +33,7 @@ describe('Workday external application', () => {
       if (message.type === 'LOG_PREFILLED_APPLICATION') return { success: true, data: { application: { id: 'a', jobId: 'j' }, job: { id: 'j', company: 'Example' } } };
       return { success: true, data: {} };
     });
-    const run = new ApplicationRun();
+    const run = new ApplicationRun(ReviewPanelController);
     try {
       await run.start();
       expect(wizard.saved[0]).toMatchObject({ first: 'Ada', email: 'ada@example.test', country: 'Canada', device: 'Mobile' });
@@ -80,7 +81,7 @@ describe('Workday external application', () => {
     expect((await fillFieldWithValue(skills, 'SQL; Unknown')).status).toBe('failed');
     expect(readFieldValue(skills)).toBe('R; Go');
     await fillFieldWithValue(skills, 'SQL; Go');
-    expect(readFieldValue(skills)).toBe('R; SQL; Go');
+    expect(readFieldValue(skills)).toBe('SQL; Go');
     await restoreField(date, snapshots[0]);
     await restoreField(skills, snapshots[1]);
     expect(readFieldValue(date)).toBe('2022-03');

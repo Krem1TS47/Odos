@@ -14,20 +14,22 @@
 
 import { AtsAdapter, FormField } from '../adapters/types';
 import { findMatchingAdapter } from '../adapters';
-import { fillFieldWithValue } from '../autofillEngine';
-import { ReviewPanelController, PageStatus } from '../ui/panel';
+import { attachApplicationDocument, fillFieldWithValue } from '../autofillEngine';
+import type { ReviewPanelController, PageStatus } from '../ui/panel';
 import { detectAts } from '../../detect';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
 import { resolveDictionaryHint } from '../../core/fieldSchema';
 import { isElementVisible, waitForSettle } from '../../core/dom';
-import { buildDiagnostics, diagnosticsToText, logDiagnostics } from '../../core/diagnostics';
+import { documentForRole, roleForUpload } from '../../core/applicationDocuments';
+import { scopeForKind, scopeForQuestion, type AnswerContext } from '../../core/answerPolicy';
+import { manualStateReadable } from '../adapters/workdayQuestions';
 import { BUILD_ID } from '../../core/buildInfo';
-import { Application, Job } from '../../core/models';
+import { Application, DocumentRole, Job } from '../../core/models';
 import { clickAdvanceButton, controlText, describeStop, isSafeToAdvance, NEXT_TEXT, StopReason, waitForPageChange } from '../../core/navigation';
 import { isSubmitControl } from '../submitGuard';
-import { fillCurrentPage, refreshCurrentPage, PageFillResult } from './pageFill';
-import { collectManualEdits, hasAnswer, ManualEdit, snapshotAnswers } from './fieldValues';
+import { checkBeforeNext, fillCurrentPage, refreshCurrentPage, workdayIsUpdating, PageFillResult } from './pageFill';
+import { acceptCurrentAnswer, collectManualEdits, hasAnswer, hasPartialAnswer, isValidAnswer, readFieldValue, verifyFieldCommit, ManualEdit, snapshotAnswers } from './fieldValues';
 import { attachLearningListeners } from './learning';
 import {
   armContinuation,
@@ -36,6 +38,7 @@ import {
   getSubmissionMarker,
   getPageData,
   getResumeFile,
+  setApplicationDocument,
   logPrefilledApplication,
   logSubmission,
   PageData,
@@ -60,40 +63,40 @@ export interface Decision {
   next?: HTMLElement;
 }
 
-function extensionVersion(): string {
-  try {
-    return chrome.runtime?.getManifest?.().version || '';
-  } catch {
-    return '';
-  }
-}
-
 /**
  * Pure decision for the current page, given the navigator's view of it.
  */
 export function decideNextStep(
   adapter: AtsAdapter,
   page: PageRecord,
-  opts: { autoAdvance: boolean; pageLimitReached: boolean; reviewed?: Set<HTMLElement> },
+  opts: { autoAdvance: boolean; pageLimitReached: boolean; reviewed?: Set<FormField> },
   doc: Document = document
 ): Decision {
   const nav = adapter.navigation;
   if (!nav.multiPage) return { action: 'stop', reason: 'single_page', message: describeStop('single_page') };
   if (nav.isFinalPage(doc)) return { action: 'stop', reason: 'review_page', message: describeStop('review_page') };
-  if (!opts.autoAdvance) return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
+  if (!opts.autoAdvance && adapter.id !== 'workday') return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
+  if (adapter.id === 'workday' && workdayIsUpdating(doc)) {
+    return { action: 'stop', reason: 'review_fields', message: 'Workday is still updating this step. Wait for it to finish, then press Continue.' };
+  }
 
   const active = page.fill.fields.filter(f => f.element.isConnected && !f.element.matches(':disabled') && (f.type === 'file' || isElementVisible(f.element)));
-  const unanswered = active.filter(f => f.required && !hasAnswer(f));
+  const unanswered = active.filter(f => f.required && !f.confirmedOnForm && (!hasAnswer(f) || !isValidAnswer(f)));
   if (unanswered.length > 0) return { action: 'stop', reason: 'needs_input', message: describeStop('needs_input', { required: unanswered.length }) };
 
   const errors = nav.validationErrors(doc);
   if (errors.length > 0) return { action: 'stop', reason: 'validation_errors', message: describeStop('validation_errors', { errors }) };
-  const needsReview = (f: FormField) => f.status === 'unverified' ||
-    (f.status === 'failed' && (f.statusReason !== 'no_match' || !hasAnswer(f))) ||
-    (f.status === 'skipped' && !hasAnswer(f));
-  if (adapter.id === 'workday' && active.some(f => !opts.reviewed?.has(f.element) && needsReview(f))) {
+  const needsReview = (f: FormField) => {
+    if (f.confirmedOnForm) return false;
+    if (f.status === 'unverified' || f.statusReason === 'question_added' || hasPartialAnswer(f) || (hasAnswer(f) && !isValidAnswer(f))) return true;
+    if (f.manualOnlyReason && f.manualOnlyReason !== 'unsupported_control' && f.status === 'skipped' && !opts.reviewed?.has(f)) return true;
+    if (hasAnswer(f) || opts.reviewed?.has(f)) return false;
+    return f.status === 'failed' || f.status === 'skipped';
+  };
+  if (adapter.id === 'workday' && (active.some(needsReview) || page.fill.removedAnswers?.some(f => !f.removalReviewed))) {
     return { action: 'stop', reason: 'review_fields', message: describeStop('review_fields') };
   }
+  if (!opts.autoAdvance) return { action: 'stop', reason: 'auto_advance_off', message: describeStop('auto_advance_off') };
 
   const next = nav.findNextButton(doc);
   if (!next) return { action: 'stop', reason: 'no_next_button', message: describeStop('no_next_button') };
@@ -104,17 +107,20 @@ export function decideNextStep(
     return { action: 'stop', reason: 'no_next_button', message: describeStop('no_next_button') };
   }
   if (opts.pageLimitReached) return { action: 'stop', reason: 'page_limit', message: describeStop('page_limit') };
+  if (adapter.id === 'workday' && !active.length) return { action: 'stop', reason: 'manual_next', message: 'Odos could not identify a question on this step. Check the form, then use its Next button.', next };
   return { action: 'advance', message: '', next };
 }
 
 export class ApplicationRun {
+  constructor(private readonly Panel: typeof ReviewPanelController) {}
+
   private adapter!: AtsAdapter;
   private data!: PageData;
   private job!: Partial<Job>;
   private application!: Application;
   private isDuplicate = false;
   private stopConfirmation?: () => void;
-  private resumeFile: ResumeFile | null = null;
+  private documents: Partial<Record<DocumentRole, ResumeFile>> = {};
   private pages: PageRecord[] = [];
   private panel: ReviewPanelController | null = null;
   private stopLearning: (() => void) | null = null;
@@ -124,8 +130,12 @@ export class ApplicationRun {
   private recordingSubmission = false;
   private submissionRecorded = false;
   private running = false;
+  private optionalReviewed = new Set<FormField>();
   private lastStop: Decision | null = null;
   private stopManualNext?: () => void;
+  private stopWatchingEdits?: () => void;
+  private clickingNext = false;
+  private stopBusyGuard?: () => void;
 
   get isRunning(): boolean {
     return this.running;
@@ -161,6 +171,7 @@ export class ApplicationRun {
       const logged = await logPrefilledApplication({
         company: jobPartial.company,
         title: jobPartial.title,
+        location: jobPartial.location,
         url: jobPartial.url || window.location.href,
         descriptionText: jobPartial.descriptionText,
         resumeId
@@ -171,9 +182,24 @@ export class ApplicationRun {
       this.isDuplicate = logged.isDuplicate;
     }
 
-    if (this.data.defaultResume?.id) this.resumeFile = await getResumeFile(this.data.defaultResume.id);
+    if (this.adapter.id !== 'workday') {
+      const roles: DocumentRole[] = ['resume', 'cover_letter', 'other'];
+      await Promise.all(roles.map(role => this.loadDocument(role)));
+    }
     if (this.cancelled) return this.stoppedMessage();
     this.observeConfirmation();
+    if (this.adapter.id === 'workday') {
+      const holdNext = (event: Event) => {
+        if (!this.running || this.clickingNext) return;
+        const next = this.adapter.navigation.findNextButton(document);
+        if (next && event.composedPath().includes(next) && NEXT_TEXT.test(controlText(next))) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      };
+      window.addEventListener('click', holdNext, true);
+      this.stopBusyGuard = () => window.removeEventListener('click', holdNext, true);
+    }
 
     return this.loop({ fillFirst: true });
   }
@@ -202,6 +228,8 @@ export class ApplicationRun {
     this.cancelled = true;
     if (!keepReceiptListener) this.stopConfirmation?.();
     this.stopManualNext?.();
+    this.stopWatchingEdits?.();
+    this.stopBusyGuard?.();
     this.stopLearning?.();
     disarmContinuation();
   }
@@ -218,11 +246,15 @@ export class ApplicationRun {
       for (;;) {
         if (this.cancelled) return this.stoppedMessage();
 
-        let reviewed: Set<HTMLElement> | undefined;
         if (fill || !this.currentPage) await this.fillPage();
         else if (this.adapter.id === 'workday') {
           const page = this.currentPage;
-          reviewed = new Set(page.fill.fields.map(f => f.element));
+          for (const f of page.fill.fields) {
+            if (f.status !== 'failed' && f.status !== 'skipped') continue;
+            if (f.statusReason === 'existing_answer') continue;
+            if (hasAnswer(f)) acceptCurrentAnswer(f);
+            else if (!f.required) this.optionalReviewed.add(f);
+          }
           await refreshCurrentPage(page.fill, this.fillInput());
         }
         fill = true;
@@ -230,7 +262,7 @@ export class ApplicationRun {
 
         const page = this.currentPage!;
         const pageLimitReached = this.pages.length >= pageLimit;
-        const decision = decideNextStep(this.adapter, page, { autoAdvance: this.data.settings.autoAdvancePages, pageLimitReached, reviewed });
+        const decision = decideNextStep(this.adapter, page, { autoAdvance: this.data.settings.autoAdvancePages, pageLimitReached, reviewed: this.optionalReviewed });
 
         if (decision.action === 'stop') {
           if (decision.reason === 'manual_next' && this.adapter.id !== 'workday') await armContinuation(this.continuationFor(page));
@@ -240,6 +272,7 @@ export class ApplicationRun {
 
         const advanced = await this.advance(page, decision.next!);
         if (this.cancelled) return this.stoppedMessage();
+        if (typeof advanced === 'object') return this.stop(advanced);
         if (!advanced) {
           const errors = this.adapter.navigation.validationErrors(document);
           return this.stop(
@@ -254,24 +287,31 @@ export class ApplicationRun {
     }
   }
 
+  private get answerContext(): AnswerContext {
+    return { employer: this.job.company, applicationId: this.application.id, jobCountry: this.job.location };
+  }
+
   private fillInput() {
     return {
       adapter: this.adapter,
       profile: this.data.profile,
       answers: this.data.answers,
-      // The resume is attached on whichever page first shows a resume input.
-      resumeFile: this.resumeFile,
+      answerContext: this.answerContext,
+      documentSelections: this.application.documentSelections,
+      documents: this.documents,
+      resumeFile: this.documents.resume || null,
       semanticMatch: semanticMatch
     };
   }
 
   private async fillPage(): Promise<void> {
+    this.optionalReviewed.clear();
     this.stopLearning?.();
+    this.stopWatchingEdits?.();
     const fill = await fillCurrentPage(this.fillInput());
-    if (fill.filledFields.some((f) => f.type === 'file')) this.resumeFile = null;
     const page: PageRecord = { index: this.pageOffset + this.pages.length + 1, title: this.adapter.navigation.pageTitle(document), fill };
     this.pages.push(page);
-    logDiagnostics(buildDiagnostics({ fields: fill.fields, adapterId: this.adapter.id, url: window.location.href, version: extensionVersion() }));
+    this.Panel.reportFields(fill.fields, this.adapter.id, true);
   }
 
   private continuationFor(page: PageRecord): RunContinuation {
@@ -281,21 +321,32 @@ export class ApplicationRun {
       pageIndex: page.index,
       adapterId: this.adapter.id,
       sourceUrl: window.location.href,
-      submittedSoFar: { ...this.submittedSoFar, ...snapshotAnswers(page.fill.fields) }
+      submittedSoFar: { ...this.submittedSoFar, ...snapshotAnswers(page.fill.fields, page.index, page.title) }
     };
   }
 
   /** Clicks Next and waits for the step to change. A full page load ends this script; the armed
    *  continuation resumes the run on the new page. */
-  private async advance(page: PageRecord, next: HTMLElement): Promise<boolean> {
+  private async advance(page: PageRecord, next: HTMLElement): Promise<boolean | Decision> {
     const nav = this.adapter.navigation;
-    this.submittedSoFar = { ...this.submittedSoFar, ...snapshotAnswers(page.fill.fields) };
     const before = nav.pageSignature(document);
     await armContinuation(this.continuationFor(page));
     if (this.cancelled) { disarmContinuation(); return false; }
+    if (this.adapter.id === 'workday') {
+      const decision = this.checkNavigation(page);
+      if (decision.action === 'stop') { disarmContinuation(); return decision; }
+      next = decision.next!;
+    }
+    this.submittedSoFar = this.continuationFor(page).submittedSoFar;
     this.panel?.setStatus({ pageNumber: page.index, title: page.title, message: `Saving "${page.title || 'this page'}" and moving to the next step…`, working: true });
-    clickAdvanceButton(next);
+    this.clickingNext = true;
+    try { clickAdvanceButton(next); } finally { this.clickingNext = false; }
     return this.waitForNextPage(before);
+  }
+
+  private checkNavigation(page: PageRecord): Decision {
+    checkBeforeNext(page.fill, this.fillInput());
+    return decideNextStep(this.adapter, page, { autoAdvance: true, pageLimitReached: false, reviewed: this.optionalReviewed });
   }
 
   private async waitForNextPage(before: string): Promise<boolean> {
@@ -309,7 +360,7 @@ export class ApplicationRun {
     this.lastStop = decision;
     const page = this.currentPage;
     this.renderPanel(decision);
-    const filled = this.pages.reduce((n, p) => n + p.fill.filledFields.length, 0);
+    const filled = this.pages.reduce((n, p) => n + p.fill.fields.filter(f => f.status === 'verified' && f.source !== 'existing' && f.source !== 'manual').length, 0);
     const toCheck = this.pages.reduce((n, p) => n + p.fill.unverifiedCount, 0);
     const pagesText = this.pages.length > 1 ? ` across ${this.pages.length} pages` : '';
     const check = toCheck > 0 ? ` (${toCheck} to check)` : '';
@@ -330,7 +381,7 @@ export class ApplicationRun {
     };
 
     this.panel?.destroy();
-    this.panel = new ReviewPanelController({
+    this.panel = new this.Panel({
       job: this.job,
       application: this.application,
       detection,
@@ -343,25 +394,72 @@ export class ApplicationRun {
       onContinue: status.canContinue ? () => void this.resume() : undefined,
       onConfirmSubmitted: () => this.markSubmitted(false),
       onUndoPrefill: () => this.undoCurrentPage(),
-      onFillField: (field, value, remember) => this.fillFromPanel(field, value, remember),
+      documents: this.data.profile.resumes,
+      onChooseDocument: (field, id) => this.chooseDocument(field, id),
+      onFillField: (field, value, remember, scope) => this.fillFromPanel(field, value, remember, scope),
+      answerContext: this.answerContext,
+      onAcceptCurrent: field => {
+        if (field.missingFromStep) {
+          field.removalReviewed = true;
+          return true;
+        }
+        if (field.type === 'manual' && !manualStateReadable(field)) {
+          field.confirmedOnForm = true;
+          field.status = 'skipped';
+          field.statusReason = 'confirmed_on_form';
+          return true;
+        }
+        if (!field.required && !hasAnswer(field) && !hasPartialAnswer(field) && isValidAnswer(field)) {
+          field.status = 'verified';
+          field.source = 'manual';
+          field.statusReason = 'left_blank';
+          field.matchedValue = '';
+          field.matchedChoices = [];
+          return true;
+        }
+        return acceptCurrentAnswer(field);
+      },
       getManualEdits: () => collectManualEdits(this.allFields, this.allSnapshots()),
       onSaveAnswers: async (edits: ManualEdit[]) => {
-        for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value });
+        for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext) });
       },
       onClose: () => { this.cancel(true); this.panel = null; },
-      getDiagnostics: () => diagnosticsToText(buildDiagnostics({ fields: this.allFields, adapterId: this.adapter.id, url: window.location.href, version: extensionVersion() })),
+      getDiagnostics: () => this.Panel.reportFields(this.allFields, this.adapter.id),
       buildId: BUILD_ID
     });
     this.panel.render();
+    this.stopWatchingEdits?.();
+    if (this.adapter.id === 'workday') this.watchApplicantEdits(page);
     this.stopLearning?.();
     this.stopManualNext?.();
-    if (this.adapter.id === 'workday' && this.data.settings.autoAdvancePages &&
-        (status.canContinue || decision.reason === 'manual_next')) this.watchManualNext(page);
+    if (this.adapter.id === 'workday' && (status.canContinue || decision.reason === 'manual_next' || decision.reason === 'auto_advance_off')) this.watchManualNext(page);
 
     this.stopLearning = attachLearningListeners(
       [...page.fill.emptyFields, ...page.fill.filledFields.filter((f) => f.status === 'unverified')],
       (field, value) => this.panel?.proposeAnswer(field, value)
     );
+  }
+
+  private watchApplicantEdits(page: PageRecord) {
+    const capture = (event: Event) => {
+      if (!event.isTrusted || !(event.target instanceof HTMLElement)) return;
+      const target = event.target;
+      const field = page.fill.fields.find(f => f.element === target || f.groupElements?.some(el => el === target) ||
+        Object.values(f.dateParts || {}).some(el => el === target));
+      if (!field) return;
+      if (!acceptCurrentAnswer(field) && field.source === 'manual' && !readFieldValue(field)) {
+        field.status = 'failed';
+        field.statusReason = 'cleared_on_form';
+        field.matchedValue = undefined;
+        field.matchedChoices = undefined;
+      }
+    };
+    document.addEventListener('input', capture, true);
+    document.addEventListener('change', capture, true);
+    this.stopWatchingEdits = () => {
+      document.removeEventListener('input', capture, true);
+      document.removeEventListener('change', capture, true);
+    };
   }
 
   private watchManualNext(page: PageRecord): void {
@@ -370,6 +468,18 @@ export class ApplicationRun {
       const next = nav.findNextButton(document);
       if (this.running || this.cancelled || !next || !event.composedPath().includes(next) ||
           nav.isFinalPage(document) || !NEXT_TEXT.test(controlText(next))) return;
+      const decision = this.checkNavigation(page);
+      if (decision.action !== 'advance' && decision.reason !== 'manual_next') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.stop(decision);
+        return;
+      }
+      if (!this.data.settings.autoAdvancePages) {
+        this.stopManualNext?.();
+        this.stopWatchingEdits?.();
+        return;
+      }
       const before = nav.pageSignature(document);
       this.submittedSoFar = this.continuationFor(page).submittedSoFar;
       this.running = true;
@@ -393,17 +503,50 @@ export class ApplicationRun {
     return merged;
   }
 
-  private async fillFromPanel(field: FormField, value: string, remember: boolean): Promise<FillOutcome> {
+  private async loadDocument(role: DocumentRole): Promise<void> {
+    const meta = documentForRole(this.data.profile, this.application.documentSelections, role);
+    delete this.documents[role];
+    if (meta) {
+      const binary = await getResumeFile(meta.id);
+      if (binary) this.documents[role] = binary;
+    }
+  }
+
+  private async chooseDocument(field: FormField, id: string | null): Promise<Application> {
+    const role = roleForUpload(field);
+    this.application = await setApplicationDocument(this.application.id, role, id);
+    field.documentRole = role;
+    field.documentFileName = documentForRole(this.data.profile, this.application.documentSelections, role)?.fileName;
+    if (id && role !== 'other' && this.adapter.id !== 'workday') {
+      await this.loadDocument(role);
+      const outcome = attachApplicationDocument(field, { ...this.fillInput(), adapterId: this.adapter.id });
+      field.status = outcome.status;
+      field.statusReason = outcome.reason;
+      field.matchedValue = outcome.value;
+      if (outcome.status === 'verified') field.source = 'manual';
+      else throw new Error('The form did not keep the selected file. Choose it directly on the form.');
+    } else {
+      if (!id) delete this.documents[role];
+      field.status = 'skipped';
+      field.statusReason = hasAnswer(field) ? 'existing_answer' :
+        this.adapter.id === 'workday' ? 'workday_upload_requires_human' : 'document_requires_human';
+      field.matchedValue = hasAnswer(field) ? readFieldValue(field) : undefined;
+    }
+    return this.application;
+  }
+
+  private async fillFromPanel(field: FormField, value: string, remember: boolean, scope?: 'personal' | 'employer' | 'application'): Promise<FillOutcome> {
     const outcome = await fillFieldWithValue(field, value, resolveDictionaryHint(field.canonical, undefined, field.label));
     field.status = outcome.status;
     field.statusReason = outcome.reason;
     if (outcome.status === 'verified' || outcome.status === 'unverified') {
       field.matchedValue = outcome.value;
+      field.matchedChoices = outcome.choices;
       field.source = 'manual';
       field.suggestion = undefined;
     }
     if (remember && field.label && outcome.status === 'verified') {
-      await saveAnswer({ question: field.label, answer: value, answerId: field.answerId });
+      await saveAnswer({ question: field.label, answer: value, answerId: field.answerId, scope: scope ? scopeForKind(scope, this.answerContext) : scopeForQuestion(field.label, this.answerContext) });
       this.data.answers = (await getPageData()).answers;
     }
     return outcome;
@@ -414,6 +557,7 @@ export class ApplicationRun {
     const page = this.currentPage;
     if (!page) return;
     for (const f of page.fill.filledFields) {
+      if (f.source === 'existing' || f.statusReason === 'manual_answer_confirmed' || f.confirmedOnForm || !verifyFieldCommit(f)) continue;
       const snap = page.fill.snapshots.get(f);
       if (!snap) continue;
       try {
@@ -435,8 +579,8 @@ export class ApplicationRun {
     this.stopConfirmation?.();
     const saved = await logSubmission({
       applicationId: this.application.id,
-      submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || []) },
-      resumeId: this.data.defaultResume?.id
+      submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || [], this.currentPage?.index, this.currentPage?.title) },
+      resumeId: documentForRole(this.data.profile, this.application.documentSelections, 'resume')?.id
     });
     this.recordingSubmission = false;
     if (!saved) {
@@ -452,7 +596,7 @@ export class ApplicationRun {
     } else if (auto) {
       // Panel closed but the application went through: keep hand-typed answers as drafts.
       const edits = collectManualEdits(this.allFields, this.allSnapshots());
-      for (const e of edits) void saveAnswer({ question: e.field.label, answer: e.value, autoFill: false });
+      for (const e of edits) void saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext), autoFill: false });
       if (edits.length > 0) console.log(`[Odos] Saved ${edits.length} hand-typed answer(s) as drafts.`);
     }
     return true;

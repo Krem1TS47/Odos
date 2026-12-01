@@ -35,6 +35,11 @@ export const ApplicationSchema = z.object({
   jobId: z.string(),
   status: ApplicationStatusSchema.default('prefilled'),
   resumeId: z.string().optional(),
+  documentSelections: z.object({
+    resume: z.string().nullable().optional(),
+    cover_letter: z.string().nullable().optional(),
+    other: z.string().nullable().optional()
+  }).optional(),
   prefilledAt: z.string().default(() => new Date().toISOString()),
   submittedAt: z.string().optional(),
   archivedAt: z.string().optional(),

@@ -241,20 +241,19 @@ describe('Workday prompt behavioural simulation', () => {
     document.body.innerHTML = '';
   });
 
-  it('commits each requested skill and preserves existing selections on retry', async () => {
+  it('commits the full set of requested skills and rechecks without duplicates on retry', async () => {
     const skills = makeWorkdayPrompt(document, 'skills', 'Skills', ['Python', 'SQL', 'Go']);
     const fields = new WorkdayAdapter().discoverFields(document);
-    skills.pillList.innerHTML = '<div data-automation-id="selectedItem"><span>Go</span></div>';
     const original = captureFieldSnapshot(fields[0]);
     const payload = { profile: { ...profile, skills: ['Python', 'SQL'] }, answers: [], adapterId: 'workday' };
     for (let pass = 0; pass < 2; pass++) {
       const result = await executeAutofill(fields, payload);
       expect(result.verifiedCount).toBe(1);
-      expect(readFieldValue(fields[0])).toBe('Go; Python; SQL');
+      expect(readFieldValue(fields[0])).toBe('Python; SQL');
       expect(skills.state.pills).toEqual(['Python', 'SQL']);
     }
     expect((await restoreField(fields[0], original)).status).toBe('verified');
-    expect(readFieldValue(fields[0])).toBe('Go');
+    expect(readFieldValue(fields[0])).toBe('');
   });
 
   it('presses Enter to search, ignores the default browse list, picks the result, verifies via the pill', async () => {

@@ -83,7 +83,8 @@ describe('Verified-fill contract through the engine (R1/R4/R11/R13)', () => {
     const fields = new GenericAdapter().discoverFields(document);
     const snaps = new Map(fields.map((f) => [f, captureFieldSnapshot(f)]));
     const r = await executeAutofill(fields, { profile, answers: [] });
-    expect(r.filledFields.length).toBe(4);
+    expect(r.emptyFields.find(f => f.id === 'fn')?.statusReason).toBe('existing_answer');
+    expect(r.filledFields.length).toBe(3);
 
     const events: string[] = [];
     document.getElementById('fn')!.addEventListener('input', () => events.push('input'));
@@ -92,7 +93,7 @@ describe('Verified-fill contract through the engine (R1/R4/R11/R13)', () => {
       expect(out.status).toBe('verified');
     }
     expect((document.getElementById('fn') as HTMLInputElement).value).toBe('Original');
-    expect(events).toContain('input');
+    expect(events).toEqual([]);
     expect((document.getElementById('c') as HTMLSelectElement).value).toBe('');
     expect(Array.from(document.querySelectorAll<HTMLInputElement>('input[type=radio]')).some((r) => r.checked)).toBe(false);
     expect(display.textContent).toBe('');

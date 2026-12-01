@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 /**
  * Framework-safe fillers with a verified-fill contract (eng review R1).
  *
@@ -22,6 +23,7 @@ export interface FillOutcome {
   status: FillStatus;
   /** Value Odos tried to apply (option text for dropdowns). */
   value?: string;
+  choices?: string[];
   /** What the control displays after the attempt, when readable. */
   displayed?: string;
   reason: string;
@@ -234,9 +236,15 @@ export function fillDate(field: FormField, desired: string): FillOutcome {
   return { status: displayed === value ? 'verified' : 'unverified', value, displayed, reason: 'segmented_date' };
 }
 
-function answerTokens(value: string, options: string[] = []): string[] {
+export function answerTokens(value: string, options: string[] = []): string[] {
   if (options.some(option => normalizeOptionText(option) === normalizeOptionText(value))) return [value];
   return value.split(/[;\n|]/.test(value) ? /[;\n|]/ : /,/).map(t => t.trim()).filter(Boolean);
+}
+
+export function sameChoices(left: string[], right: string[]): boolean {
+  const sorted = (values: string[]) => values.map(s => s.trim()).sort();
+  const a = sorted(left), b = sorted(right);
+  return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -258,12 +266,13 @@ export function fillSelect(selectEl: HTMLSelectElement, desiredValue: string, hi
     const matches = tokens.map(token => resolveOption(candidates, token, hintCategory).selected);
     if (!matches.length || matches.some(m => !m)) return { status: 'failed', reason: 'no_option_match' };
     const indices = new Set(matches.map(m => m!.candidate.index));
-    for (const idx of indices) selectEl.options[idx].selected = true;
+    for (const option of Array.from(selectEl.options)) option.selected = indices.has(option.index);
     selectEl.dispatchEvent(new Event('input', { bubbles: true }));
     selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-    const ok = [...indices].every(idx => selectEl.options[idx]?.selected);
-    const value = Array.from(selectEl.selectedOptions, o => o.text.trim()).join('; ');
-    return { status: ok ? 'verified' : 'unverified', value, displayed: value, reason: 'select_multiple' };
+    const choices = candidates.filter(c => indices.has(c.index)).map(c => c.text.trim());
+    const actual = Array.from(selectEl.options).filter(o => o.selected).map(o => o.text.trim());
+    return { status: sameChoices(actual, choices) ? 'verified' : 'unverified', choices,
+      value: choices.join('; '), displayed: actual.join('; '), reason: 'select_multiple' };
   }
   const { selected, suggestion } = resolveOption(candidates, desiredValue, hintCategory);
   if (!selected) {
@@ -271,11 +280,8 @@ export function fillSelect(selectEl: HTMLSelectElement, desiredValue: string, hi
   }
 
   const idx = selected.candidate.index;
+  // selectedIndex commits the exact option even when several options share a value.
   selectEl.selectedIndex = idx;
-  selectEl.value = selectEl.options[idx].value;
-  for (let i = 0; i < selectEl.options.length; i++) {
-    selectEl.options[i].selected = i === idx;
-  }
   selectEl.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
   selectEl.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
   selectEl.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true }));
@@ -400,12 +406,13 @@ export function fillCheckboxGroup(
     if (selected) chosen.add(selected.candidate.index);
     else return { status: 'failed', value: desiredValue, reason: 'no_option_match', suggestion: suggestionFrom(suggestion) };
   }
-  for (const idx of chosen) {
-    if (!inputs[idx].checked) clickInput(inputs[idx]);
-  }
-  const ok = Array.from(chosen).every((idx) => inputs[idx].checked);
-  const picked = Array.from(chosen).map((idx) => candidates[idx].text.trim()).join('; ');
-  return { status: ok ? 'verified' : 'unverified', value: picked, displayed: picked, reason: ok ? 'checkboxes_set' : 'checkbox_not_retained' };
+  inputs.forEach((input, idx) => {
+    if (input.checked !== chosen.has(idx)) clickInput(input);
+  });
+  const ok = inputs.every((input, i) => input.checked === chosen.has(i));
+  const choices = Array.from(chosen).map(idx => candidates[idx].text.trim());
+  const actual = candidates.filter(c => inputs[c.index].checked).map(c => c.text.trim());
+  return { status: ok ? 'verified' : 'unverified', choices, value: choices.join('; '), displayed: actual.join('; '), reason: ok ? 'checkboxes_set' : 'checkbox_not_retained' };
 }
 
 /**
@@ -434,7 +441,7 @@ export function clickToggleButton(btn: HTMLElement): void {
   }
 }
 
-function isButtonPressed(btn: HTMLElement): boolean {
+export function isButtonPressed(btn: HTMLElement): boolean {
   return btn.getAttribute('aria-pressed') === 'true' || btn.getAttribute('aria-checked') === 'true' || btn.getAttribute('data-state') === 'on' || btn.getAttribute('data-selected') === 'true';
 }
 
@@ -563,17 +570,18 @@ function isLoading(root: ParentNode): boolean {
  * Reads what a dropdown control currently shows to the user.
  */
 export function readDisplayedValue(control: HTMLElement, trigger?: HTMLElement | null): string {
-  if (control.closest('[data-automation-id="multiSelectContainer"], [data-automation-id="multiselectInputContainer"]')) {
-    return pillTexts(control, trigger).join('; ');
-  }
-  const scope = trigger && trigger !== control ? trigger : control.parentElement || control;
-  const display = scope.querySelector(DISPLAY_VALUE_SELECTOR) as HTMLElement | null;
+  const pills = pillTexts(control, trigger);
+  if (pills.length) return pills.join('; ');
+  const display = findDisplayElement(control, trigger);
   if (display && display !== control) {
     const t = cleanText(display.textContent);
     if (t) return t;
   }
-  if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    return cleanText(control.value);
+  if (control instanceof HTMLInputElement) {
+    if (control.hasAttribute('list') || control.readOnly) return cleanText(control.value);
+    // Editable combobox inputs show a transient search query. Only their committed
+    // label/chip, or the selected option in their own list, is a stored answer.
+    return '';
   }
   return cleanText((trigger || control).textContent);
 }
@@ -582,7 +590,8 @@ const DISPLAY_VALUE_SELECTOR =
   '.select__single-value, [class*="single-value"], [class*="singleValue"], .select2-selection__rendered, .ant-select-selection-item, [data-automation-id="selectedItem"], [data-automation-id="selectedItemLabel"], .MuiSelect-select, [class*="selected-value"], [class*="selectedValue"]';
 
 function findDisplayElement(control: HTMLElement, trigger?: HTMLElement | null): HTMLElement | null {
-  const scope = trigger && trigger !== control ? trigger : control.parentElement || control;
+  const scope = valueScope(control, trigger);
+  if (!scope) return null;
   const display = scope.querySelector(DISPLAY_VALUE_SELECTOR) as HTMLElement | null;
   return display && display !== control ? display : null;
 }
@@ -591,10 +600,19 @@ function fieldWrapperOf(el: Element): Element | null {
   return el.closest(FIELD_WRAPPER_SELECTOR);
 }
 
+function valueScope(control: HTMLElement, trigger?: HTMLElement | null): Element {
+  const root = trigger || control;
+  const wrapper = root.closest('[data-automation-id="multiSelectContainer"], [data-automation-id="multiselectInputContainer"]') || fieldWrapperOf(root);
+  if (wrapper) return wrapper;
+  const parent = root.parentElement;
+  if (root === control && control instanceof HTMLInputElement && parent && !parent.matches('html, body, main, form') &&
+      parent.querySelectorAll('input:not([type="hidden"]):not([aria-hidden="true"]), select, textarea, [role="combobox"]:not(input)').length === 1) return parent;
+  return root;
+}
+
 /** Texts of selected pills inside the field wrapper (Workday multi-select). */
 function selectedPills(control: HTMLElement, trigger?: HTMLElement | null): HTMLElement[] {
-  const wrap = fieldWrapperOf(trigger || control) || (trigger || control).parentElement;
-  if (!wrap) return [];
+  const wrap = valueScope(control, trigger);
   return Array.from(wrap.querySelectorAll<HTMLElement>('[data-automation-id="selectedItem"], .select__multi-value__label, .ant-select-selection-item'));
 }
 
@@ -603,7 +621,7 @@ function pillLabel(pill: HTMLElement): string {
     pill.querySelector<HTMLInputElement>('input')?.value || pill.querySelector('span')?.textContent || optionLabelText(pill));
 }
 
-function pillTexts(control: HTMLElement, trigger?: HTMLElement | null): string[] {
+export function pillTexts(control: HTMLElement, trigger?: HTMLElement | null): string[] {
   return selectedPills(control, trigger).map(pillLabel).filter(Boolean);
 }
 
@@ -760,11 +778,8 @@ interface ReadResult {
   answered: boolean;
 }
 
-const debug = (...args: unknown[]) => {
-  try {
-    console.debug('[Odos:combobox]', ...args);
-  } catch {}
-};
+// Avoid logging applicant answers to the production browser console.
+const debug = (...args: unknown[]) => console.debug('[Odos:combobox]', ...args);
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -948,9 +963,14 @@ export async function fillMultipleCombobox(opts: ComboboxFillOptions): Promise<F
     }
     expected.push(result.value || token);
   }
-  const pills = pillTexts(opts.element, opts.trigger);
-  const ok = expected.length > 0 && expected.every(v => pills.some(p => normalizeOptionText(p) === normalizeOptionText(v)));
-  return { status: ok ? 'verified' : 'unverified', value: ok ? pills.join('; ') : opts.desired, displayed: pills.join('; '), reason: 'multiple_choices' };
+  for (const pill of selectedPills(opts.element, opts.trigger)) {
+    if (expected.includes(pillLabel(pill))) continue;
+    const remove = pill.querySelector<HTMLElement>('[data-automation-id="DELETE_charm"], [aria-label^="Remove" i], [aria-label^="Delete" i]');
+    if (remove) clickToggleButton(remove);
+  }
+  const actual = pillTexts(opts.element, opts.trigger);
+  const ok = expected.length > 0 && sameChoices(actual, expected);
+  return { status: ok ? 'verified' : 'unverified', choices: expected, value: expected.join('; '), displayed: actual.join('; '), reason: 'multiple_choices' };
 }
 
 async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: string }): Promise<FillOutcome> {
@@ -1013,7 +1033,7 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
 
     let read: ReadResult;
     let how = 'open';
-    debug('open', { control: element.tagName, trigger: trigger?.tagName, hasSearchInput: Boolean(searchInput), desired, variant: opts.variant, preDisplayed: pre.displayed });
+    if (import.meta.env.DEV) debug('open', { control: element.tagName, trigger: trigger?.tagName, hasSearchInput: Boolean(searchInput), desired, variant: opts.variant, preDisplayed: pre.displayed });
 
     if (searchInput && desired) {
       // 2. Type without blurring. Results may be a client-side filter (instant) or a server
@@ -1022,7 +1042,7 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
       pre.typed = desired;
       how = 'typed';
       read = await readOptions({ ...ctxBase, typed: true, baseline: null }, TYPED_RESULTS_WAIT_MS);
-      debug('after typing', { popup: read.popupStrategy, options: read.texts.length, answered: read.answered, selected: read.resolution?.selected?.candidate.text, sample: read.texts.slice(0, 5) });
+      if (import.meta.env.DEV) debug('after typing', { popup: read.popupStrategy, options: read.texts.length, answered: read.answered, selected: read.resolution?.selected?.candidate.text, sample: read.texts.slice(0, 5) });
 
       // 3. Typing did not search (Workday catalogue prompts): press Enter and read again,
       //    believing the list once it differs from what was showing when Enter was pressed.
@@ -1031,11 +1051,11 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
         keydown(searchInput, 'Enter');
         how = 'enter';
         read = await readOptions({ ...ctxBase, typed: true, baseline }, ENTER_RESULTS_WAIT_MS);
-        debug('after Enter', { popup: read.popupStrategy, options: read.texts.length, answered: read.answered, selected: read.resolution?.selected?.candidate.text, sample: read.texts.slice(0, 5) });
+        if (import.meta.env.DEV) debug('after Enter', { popup: read.popupStrategy, options: read.texts.length, answered: read.answered, selected: read.resolution?.selected?.candidate.text, sample: read.texts.slice(0, 5) });
       }
     } else {
       read = await readOptions({ ...ctxBase, typed: false, baseline: null }, POPUP_OPEN_WAIT_MS);
-      debug('after open', { popup: read.popupStrategy, options: read.texts.length, selected: read.resolution?.selected?.candidate.text, sample: read.texts.slice(0, 5) });
+      if (import.meta.env.DEV) debug('after open', { popup: read.popupStrategy, options: read.texts.length, selected: read.resolution?.selected?.candidate.text, sample: read.texts.slice(0, 5) });
     }
 
     // Enter may have committed a highlighted row outright (Workday). Accept only if it is ours.
@@ -1062,7 +1082,7 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
       clearTypedQuery();
       await closePopupIfOpen(doc, searchInput || element);
       const reason = read.options.length === 0 ? (read.popup ? 'no_results' : 'popup_not_found') : 'no_option_match';
-      debug('failed', { reason, how, popup: read.popupStrategy });
+      if (import.meta.env.DEV) debug('failed', { reason, how, popup: read.popupStrategy });
       return { status: 'failed', value: desired, reason: `${reason}:${how}:${read.popupStrategy}`, suggestion: suggestionFrom(read.resolution?.suggestion) };
     }
 
@@ -1079,7 +1099,7 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
     pointerClick(option);
 
     let ok = await waitForCondition(() => isSelectionReflected(element, trigger, option, optionText, pre), SELECTION_VERIFY_MS, 50);
-    debug('clicked option', { option: optionText, verifiedByClick: ok, displayed: readDisplayedValue(element, trigger), pills: pillTexts(element, trigger) });
+    if (import.meta.env.DEV) debug('clicked option', { option: optionText, verifiedByClick: ok, displayed: readDisplayedValue(element, trigger), pills: pillTexts(element, trigger) });
 
     // 5. Keyboard fallback: ArrowDown to the option, then Enter (react-select selects the focused option on Enter).
     if (!ok && option.isConnected) {
@@ -1113,7 +1133,7 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
     // 6. Could not confirm: leave no typed text behind, close the popup, report unverified.
     clearTypedQuery();
     await closePopupIfOpen(doc, searchInput || element);
-    debug('unverified', { option: optionText, how, popup: read.popupStrategy });
+    if (import.meta.env.DEV) debug('unverified', { option: optionText, how, popup: read.popupStrategy });
     return { status: 'unverified', value: optionText, displayed: readDisplayedValue(element, trigger), reason: `selection_not_confirmed:${how}:${read.popupStrategy}`, match: selected };
   } finally {
     recorder.stop();
@@ -1151,42 +1171,16 @@ export function fillFileInput(
       ? fileData.data
       : new File([fileData.data], fileData.fileName, { type: fileData.fileType });
 
-    let applied = false;
-
-    if (typeof DataTransfer !== 'undefined') {
-      try {
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        fileInput.files = dt.files;
-        applied = true;
-      } catch {
-        // Fallback below
-      }
-    }
-
-    if (!applied) {
-      Object.defineProperty(fileInput, 'files', { value: [file], writable: true, configurable: true });
-      applied = true;
-    }
-
-    if (applied) {
-      fileInput.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-      fileInput.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-
-      const dropZone = fileInput.closest('.drop-zone, .file-upload, [role="button"]') || fileInput.parentElement;
-      if (dropZone) {
-        try {
-          if (typeof DataTransfer !== 'undefined') {
-            const dropDt = new DataTransfer();
-            dropDt.items.add(file);
-            dropZone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dropDt }));
-          }
-        } catch {
-          // DragEvent may be unavailable
-        }
-      }
-      return true;
-    }
+    if (typeof DataTransfer === 'undefined') return false;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    fileInput.files = transfer.files;
+    fileInput.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+    fileInput.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+    // Read the real browser FileList after change handlers have run. A JS shadow
+    // property would leave the submitted FormData empty.
+    return fileInput.files.length === 1 && fileInput.files[0].name === file.name &&
+      fileInput.files[0].size === file.size;
   } catch (err) {
     console.warn('[Odos Filler] Could not set file input via DataTransfer:', err);
   }

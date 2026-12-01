@@ -1,10 +1,14 @@
 import { FormField } from '../adapters/types';
-import { Job, Application } from '../../core/models';
+import { Job, Application, ResumeMetadata } from '../../core/models';
 import { CaptchaDetection } from '../captcha';
 import { DetectionResult } from '../../detect';
 import { FillOutcome } from '../../core/filler';
+import { buildDiagnostics, diagnosticsToText, logDiagnostics } from '../../core/diagnostics';
 import { PANEL_CSS } from './panel.styles';
-import type { ManualEdit } from '../run/fieldValues';
+import { roleForUpload, documentRoleLabel, documentForRole } from '../../core/applicationDocuments';
+import { hasAnswer, readFieldValue, type ManualEdit } from '../run/fieldValues';
+import { manualStateReadable } from '../adapters/workdayQuestions';
+import { scopeForQuestion, type AnswerContext, type AnswerScopeKind } from '../../core/answerPolicy';
 
 export type { ManualEdit };
 
@@ -33,7 +37,11 @@ export interface ReviewPanelOptions {
   onConfirmSubmitted: () => boolean | void | Promise<boolean | void>;
   onUndoPrefill?: () => void | Promise<void>;
   /** Fills a field from the panel (same filler as autofill); `remember` stores the answer. */
-  onFillField?: (field: FormField, value: string, remember: boolean) => Promise<FillOutcome>;
+  answerContext?: AnswerContext;
+  documents?: ResumeMetadata[];
+  onChooseDocument?: (field: FormField, id: string | null) => Promise<Application>;
+  onAcceptCurrent?: (field: FormField) => boolean;
+  onFillField?: (field: FormField, value: string, remember: boolean, scope?: AnswerScopeKind) => Promise<FillOutcome>;
   /** Fields the user filled by hand since discovery (offered for saving on submit). */
   getManualEdits?: () => ManualEdit[];
   onSaveAnswers?: (edits: ManualEdit[]) => Promise<void>;
@@ -66,6 +74,12 @@ export class ReviewPanelController {
   private activeTab: 'all' | 'needs_review' | 'filled' = 'all';
   private searchQuery: string = '';
   private proposals: Array<{ field: FormField; value: string; state: 'pending' | 'saved' | 'dismissed' }> = [];
+
+  static reportFields(fields: FormField[], adapterId: string, log = false): string {
+    const report = buildDiagnostics({ fields, adapterId, url: location.href, version: chrome.runtime?.getManifest?.().version });
+    if (log) logDiagnostics(report);
+    return diagnosticsToText(report);
+  }
 
   constructor(options: ReviewPanelOptions) {
     this.options = options;
@@ -111,9 +125,10 @@ export class ReviewPanelController {
 
     const totalFields = filledFields.length + emptyFields.length + failedFields.length;
     const unverifiedCount = filledFields.filter((f) => f.status === 'unverified').length;
+    const ready = filledFields.length - unverifiedCount;
     const atsLabel = atsName || (detection?.ats ? detection.ats.toUpperCase() : 'ATS');
     const confidenceText = detection ? `${Math.round(detection.confidence * 100)}% match` : '';
-    const companyName = job.company || 'Job Application';
+    const companyName = escapeHtml(job.company || 'Job Application');
 
     // Filter fields according to tab
     const showEmpty = this.activeTab === 'all' || this.activeTab === 'needs_review';
@@ -132,7 +147,7 @@ export class ReviewPanelController {
             <div class="odos-header-left">
               <span class="odos-brand-pill">ODOS</span>
               <span class="odos-collapsed-title" title="${companyName}">${companyName}</span>
-              <span class="odos-collapsed-stat">${filledFields.length}/${totalFields} filled</span>
+              <span class="odos-collapsed-stat">${ready}/${totalFields} ready</span>
             </div>
             <div class="odos-header-actions">
               <button class="icon-btn" id="btn-toggle-expand" title="Expand panel">&#9650;</button>
@@ -173,6 +188,7 @@ export class ReviewPanelController {
             }
 
             ${this.renderPageStatus()}
+            ${this.renderDocumentChoices()}
 
             ${this.renderProposals()}
 
@@ -182,8 +198,8 @@ export class ReviewPanelController {
                 <div class="stat-label">Total</div>
               </div>
               <div class="stat-box ${this.activeTab === 'filled' ? 'active' : ''}" id="tab-filled">
-                <div class="stat-num">${filledFields.length}</div>
-                <div class="stat-label">Filled${unverifiedCount > 0 ? ` · ${unverifiedCount} to check` : ''}</div>
+                <div class="stat-num">${ready}</div>
+                <div class="stat-label">Ready</div>
               </div>
               <div class="stat-box ${this.activeTab === 'needs_review' ? 'active' : ''}" id="tab-review">
                 <div class="stat-num">${emptyFields.length + unverifiedCount}</div>
@@ -220,7 +236,7 @@ export class ReviewPanelController {
                       ? filledFields
                           .map((f, i) =>
                             f.status === 'unverified'
-                              ? this.renderReviewRow(f, i, 'filled')
+                              ? showEmpty ? this.renderReviewRow(f, i, 'filled') : ''
                               : !showFilled ? '' : `
                       <li class="field-item" data-type="filled" data-index="${i}">
                         <div class="field-info">
@@ -228,7 +244,7 @@ export class ReviewPanelController {
                             <span class="field-title">${escapeHtml(f.label || f.name || 'Unlabeled field')}</span>
                             ${f.required ? '<span class="badge-required">Required</span>' : ''}
                           </div>
-                          <span class="field-meta">${escapeHtml(f.canonical || 'Prefilled')}${f.source === 'ai' ? '<span class="field-source">· AI</span>' : ''}</span>
+                          <span class="field-meta">${escapeHtml(f.source === 'existing' ? 'Already on the form' : f.confirmedOnForm ? 'Confirmed by you' : f.canonical || 'Prefilled')}${f.source === 'ai' ? '<span class="field-source">· AI</span>' : ''}</span>
                         </div>
                         <span class="field-val-badge" title="${escapeHtml(f.matchedValue || 'Filled')}">${escapeHtml(f.matchedValue || 'Filled')}</span>
                       </li>
@@ -380,13 +396,14 @@ export class ReviewPanelController {
       const rows = this.shadow.querySelectorAll('.field-item');
       rows.forEach((el) => {
         el.addEventListener('click', (e) => {
-          if ((e.target as HTMLElement).closest('.inline-answer')) return;
+          if ((e.target as HTMLElement).closest('button, .inline-answer')) return;
           const idx = Number(el.getAttribute('data-index'));
           const list = el.getAttribute('data-type') === 'empty' ? emptyFields : filledFields;
           const field = list[idx];
           if (field?.element && typeof field.element.scrollIntoView === 'function') {
             field.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
             if (typeof field.element.focus === 'function') {
+              if (field.type === 'manual' && field.element.tabIndex < 0) field.element.tabIndex = -1;
               field.element.focus();
             }
             this.pulseElement(field.element);
@@ -394,12 +411,41 @@ export class ReviewPanelController {
         });
       });
 
+      for (const btn of this.shadow.querySelectorAll<HTMLButtonElement>('button[data-accept]')) {
+        btn.addEventListener('click', () => {
+          const row = btn.closest<HTMLElement>('[data-index]')!;
+          const field = (row.dataset.type === 'filled' ? filledFields : emptyFields)[Number(row.dataset.index)];
+          if (this.options.onAcceptCurrent?.(field)) {
+            this.applyOutcome(field, { status: 'verified', reason: 'confirmed_by_applicant', value: field.matchedValue });
+            this.updateUI();
+          } else {
+            btn.textContent = 'Complete the answer on the form first';
+          }
+        });
+      }
+
+      for (const select of this.shadow.querySelectorAll<HTMLSelectElement>('[data-document]')) {
+        select.addEventListener('change', async () => {
+          const file = [...filledFields, ...emptyFields].filter(f => f.type === 'file')[Number(select.dataset.document)];
+          const notice = select.parentElement?.querySelector('[role="status"]');
+          select.disabled = true;
+          try {
+            this.options.application = await this.options.onChooseDocument!(file, select.value || null);
+            this.applyOutcome(file, { status: file.status || 'skipped', reason: file.statusReason || '' });
+            this.updateUI();
+          } catch (error) {
+            select.disabled = false;
+            if (notice) notice.textContent = error instanceof Error ? error.message : 'Could not change the document.';
+          }
+        });
+      }
+
       // Inline Fill / Fill & remember
       this.shadow.querySelectorAll<HTMLElement>('.inline-answer').forEach((box) => {
         const idx = Number(box.getAttribute('data-index'));
         const list = box.getAttribute('data-type') === 'empty' ? emptyFields : filledFields;
         const field = list[idx];
-        const input = box.querySelector<HTMLInputElement | HTMLSelectElement>('select, input');
+        const input = box.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, select:not([data-answer-scope]), textarea');
         const fillBtn = box.querySelector<HTMLButtonElement>('button[data-action="fill"]');
         const rememberBtn = box.querySelector<HTMLButtonElement>('button[data-action="remember"]');
         const run = async (remember: boolean) => {
@@ -410,7 +456,9 @@ export class ReviewPanelController {
           if (fillBtn) fillBtn.disabled = true;
           if (rememberBtn) rememberBtn.disabled = true;
           try {
-            const outcome = await this.options.onFillField(field, value, remember);
+            const scope = box.querySelector<HTMLSelectElement>('[data-answer-scope]')?.value as AnswerScopeKind | undefined;
+            const outcome = remember && scope ? await this.options.onFillField(field, value, remember, scope) :
+              await this.options.onFillField(field, value, remember);
             this.applyOutcome(field, outcome);
           } finally {
             this.updateUI();
@@ -426,7 +474,7 @@ export class ReviewPanelController {
         });
         input?.addEventListener('click', (e) => e.stopPropagation());
         input?.addEventListener('keydown', (e) => {
-          if ((e as KeyboardEvent).key === 'Enter') {
+          if ((e as KeyboardEvent).key === 'Enter' && !(input instanceof HTMLTextAreaElement)) {
             e.preventDefault();
             e.stopPropagation();
             run(false);
@@ -476,6 +524,23 @@ export class ReviewPanelController {
       </div>`;
   }
 
+  private renderDocumentChoices(): string {
+    const { documents, onChooseDocument, application, filledFields, emptyFields } = this.options;
+    if (!documents?.length || !onChooseDocument) return '';
+    const files = [...filledFields, ...emptyFields].filter(f => f.type === 'file');
+    return files.map((f, i) => {
+      const role = roleForUpload(f);
+      const matching = documents.filter(d => (d.role || 'resume') === role);
+      if (!matching.length) return '';
+      const chosen = documentForRole({ resumes: documents }, application?.documentSelections, role)?.id;
+      return `<label class="field-meta">${escapeHtml(f.label || documentRoleLabel(role))}
+        <select data-document="${i}" aria-label="Document for ${escapeHtml(f.label)}">
+          <option value="">Choose a file on the form</option>
+          ${matching.map(d => `<option value="${escapeHtml(d.id)}" ${d.id === chosen ? 'selected' : ''}>${escapeHtml(d.fileName)}</option>`).join('')}
+        </select><span role="status"></span></label>`;
+    }).join('');
+  }
+
   private renderProposals(): string {
     const visible = this.proposals.filter((p) => p.state !== 'dismissed');
     if (visible.length === 0 || !this.options.onSaveAnswers) return '';
@@ -508,13 +573,30 @@ export class ReviewPanelController {
     const isUnverified = f.status === 'unverified';
     const isSkipped = f.status === 'skipped';
     const suggestion = f.suggestion;
-    const canFill = Boolean(this.options.onFillField) && f.type !== 'file';
+    const canFill = Boolean(this.options.onFillField) && f.type !== 'file' && f.type !== 'manual' && !f.manualOnlyReason && !f.missingFromStep;
+    const opaque = f.type === 'manual' && !manualStateReadable(f);
+    const canAccept = this.options.onAcceptCurrent && (f.missingFromStep || (f.statusReason !== 'document_mismatch' && (opaque || isUnverified && (hasAnswer(f) || !f.required))));
+    const current = readFieldValue(f);
 
     let meta: string;
-    if (isUnverified) {
+    if (f.missingFromStep) {
+      meta = 'Workday removed this question before the step was saved. Check that it no longer applies.';
+    } else if (f.statusReason === 'document_mismatch') {
+      meta = 'The form shows ' + escapeHtml(current) + '. Choose ' + escapeHtml(f.documentFileName) + ' or change the document selection.';
+    } else if (f.statusReason === 'review_draft') {
+      meta = 'Draft from your saved information. Review and edit it before choosing Fill.';
+    } else if (f.statusReason === 'value_not_retained') {
+      meta = 'The form changed this answer. It currently shows ' + escapeHtml(current || '(empty)') + '.';
+    } else if (f.manualOnlyReason === 'ambiguous_repeat_row' || f.manualOnlyReason === 'unmatched_repeat_row') {
+      meta = 'Check which record this row belongs to and answer it on the form.';
+    } else if (f.type === 'manual') {
+      meta = 'Answer this question directly on the form.';
+    } else if (f.statusReason === 'answer_requires_review') {
+      meta = 'You chose to review this saved answer before using it.';
+    } else if (isUnverified) {
       meta = 'Selected, but the page did not confirm it. Check the field.';
     } else if (isSkipped) {
-      meta = f.statusReason === 'workday_upload_requires_human' ? 'Choose the file on the Workday form.' : 'Skipped';
+      meta = f.type === 'file' ? 'Choose ' + escapeHtml(f.documentFileName || 'the file') + ' on the form.' : 'Review this question on the form.';
     } else if (f.statusReason === 'date_format_or_precision') {
       meta = 'The saved date is incomplete or has a different format. Enter the requested date.';
     } else if (suggestion) {
@@ -526,7 +608,9 @@ export class ReviewPanelController {
     let control = '';
     if (canFill) {
       const preset = suggestion?.text || '';
-      if (f.options && f.options.length > 0) {
+      if (f.type === 'textarea') {
+        control = `<textarea aria-label="Answer" rows="3">${escapeHtml(preset)}</textarea>`;
+      } else if (f.options && f.options.length > 0) {
         const opts = f.options
           .map((o) => `<option value="${escapeHtml(o)}" ${o === preset ? 'selected' : ''}>${escapeHtml(o)}</option>`)
           .join('');
@@ -539,6 +623,12 @@ export class ReviewPanelController {
       }
     }
 
+    const context = this.options.answerContext;
+    const defaultScope = context && (scopeForQuestion(f.label, context)?.kind || 'personal');
+    const scopeSelector = context ? `<label>Remember for <select data-answer-scope aria-label="Where to reuse this answer">
+      <option value="application" ${defaultScope === 'application' ? 'selected' : ''}>This application</option>
+      ${context.employer && !/^unknown( company)?$/i.test(context.employer) ? `<option value="employer" ${defaultScope === 'employer' ? 'selected' : ''}>This employer</option>` : ''}
+      <option value="personal" ${defaultScope === 'personal' ? 'selected' : ''}>All applications</option></select></label>` : '';
     const badge = isUnverified
       ? `<span class="check-badge" title="${escapeHtml(f.matchedValue || '')}">Check: ${escapeHtml(f.matchedValue || '')}</span>`
       : isSkipped
@@ -557,11 +647,13 @@ export class ReviewPanelController {
           </div>
           ${badge}
         </div>
+        ${canAccept ? `<button type="button" class="learn-btn secondary" data-accept>${f.missingFromStep ? 'This question no longer applies' : opaque ? 'I answered this on the form' : hasAnswer(f) ? 'Use the current answer' : 'Leave this blank'}</button>` : ''}
         ${
           canFill
             ? `<div class="inline-answer" data-type="${listType}" data-index="${i}">
                 ${control}
                 <button type="button" data-action="fill" title="Fill this field">Fill</button>
+                ${scopeSelector}
                 <button type="button" class="secondary" data-action="remember" title="Fill and remember this answer for next time">Fill &amp; remember</button>
               </div>`
             : ''

@@ -9,7 +9,8 @@ answers:
   # ----------------------------------------------------------------------------
   # Logistics & Availability Questions
   # ----------------------------------------------------------------------------
-  - category: logistics
+  - id: ans_1
+    category: logistics
     patterns:
       - "How did you hear about this job?"
       - "How did you hear about this role?"
@@ -19,7 +20,8 @@ answers:
     answer: "Company website"
     autofill: true
 
-  - category: logistics
+  - id: ans_2
+    category: logistics
     patterns:
       - "Are you willing to relocate?"
       - "Are you willing to relocate"
@@ -29,7 +31,8 @@ answers:
     answer: "Yes"
     autofill: true
 
-  - category: logistics
+  - id: ans_3
+    category: logistics
     patterns:
       - "Are you available for a 12-week internship?"
       - "Are you available for a 12 week internship?"
@@ -39,7 +42,8 @@ answers:
     answer: "Yes"
     autofill: true
 
-  - category: logistics
+  - id: ans_4
+    category: logistics
     patterns:
       - "Hourly rate expectations"
       - "Hourly rate expectation"
@@ -53,7 +57,8 @@ answers:
   # ----------------------------------------------------------------------------
   # Eligibility & Legal Disclosures
   # ----------------------------------------------------------------------------
-  - category: eligibility
+  - id: ans_5
+    category: eligibility
     patterns:
       - "Are you at least 18 years old?"
       - "Are you 18 years of age or older?"
@@ -61,7 +66,8 @@ answers:
     answer: "Yes"
     autofill: false
 
-  - category: eligibility
+  - id: ans_6
+    category: eligibility
     patterns:
       - "Are you a government official?"
       - "Are you currently or formerly a government official?"
@@ -69,7 +75,8 @@ answers:
     answer: "No"
     autofill: false
 
-  - category: eligibility
+  - id: ans_7
+    category: eligibility
     patterns:
       - "Do you have an active security clearance?"
       - "Active security clearance"
@@ -83,7 +90,8 @@ answers:
   # ----------------------------------------------------------------------------
   # Voluntary Demographics (EEOC)
   # ----------------------------------------------------------------------------
-  - category: demographic
+  - id: ans_8
+    category: demographic
     patterns:
       - "Race"
       - "Ethnicity"
@@ -91,14 +99,16 @@ answers:
     answer: "Asian"
     autofill: true
 
-  - category: demographic
+  - id: ans_9
+    category: demographic
     patterns:
       - "Veteran Status"
       - "Are you a protected veteran?"
     answer: "No"
     autofill: true
 
-  - category: demographic
+  - id: ans_10
+    category: demographic
     patterns:
       - "Disability Status"
       - "Do you have a disability?"
@@ -108,7 +118,8 @@ answers:
   # ----------------------------------------------------------------------------
   # Motivation & Open-Ended Questions
   # ----------------------------------------------------------------------------
-  - category: motivation
+  - id: ans_11
+    category: motivation
     patterns:
       - "Why are you interested in this position?"
       - "Why do you want to work at this company?"

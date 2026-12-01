@@ -3,7 +3,7 @@
  * Keeps chrome.runtime calls (and their failure modes) out of the run logic.
  */
 
-import { Application, Job, Profile, StoredAnswer, ResumeMetadata, ApplicationAudit, PreparedApplication } from '../../core/models';
+import { Application, DocumentRole, Job, Profile, StoredAnswer, AnswerScope, ResumeMetadata, ApplicationAudit, PreparedApplication } from '../../core/models';
 import { SemanticDecision, SemanticRequest } from '../../core/semantic/types';
 import { OdosSettings, DEFAULT_SETTINGS } from '../../core/settings';
 
@@ -15,6 +15,7 @@ export interface PageData {
 }
 
 export interface ResumeFile {
+  id?: string;
   fileName: string;
   fileType: string;
   data: ArrayBuffer;
@@ -52,16 +53,22 @@ export async function getResumeFile(resumeId: string): Promise<ResumeFile | null
     const binary = atob(resp.data.base64Data);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return { fileName: resp.data.fileName, fileType: resp.data.fileType, data: bytes.buffer };
+    return { id: resumeId, fileName: resp.data.fileName, fileType: resp.data.fileType, data: bytes.buffer };
   }
-  if (resp.data.data) return { fileName: resp.data.fileName, fileType: resp.data.fileType, data: resp.data.data };
+  if (resp.data.data) return { id: resumeId, fileName: resp.data.fileName, fileType: resp.data.fileType, data: resp.data.data };
   return null;
 }
 
-export async function logPrefilledApplication(payload: { company?: string; title?: string; url: string; descriptionText?: string; resumeId?: string }): Promise<PreparedApplication> {
+export async function logPrefilledApplication(payload: { company?: string; title?: string; url: string; location?: string; descriptionText?: string; resumeId?: string }): Promise<PreparedApplication> {
   const resp = await send<PreparedApplication>({ type: 'LOG_PREFILLED_APPLICATION', payload });
   if (!resp.success || !resp.data) throw new Error(resp.error || 'Failed to log application in local database.');
   return resp.data;
+}
+
+export async function setApplicationDocument(applicationId: string, role: DocumentRole, documentId: string | null): Promise<Application> {
+  const response = await send<{ application: Application }>({ type: 'SET_APPLICATION_DOCUMENT', applicationId, role, documentId });
+  if (!response.success || !response.data) throw new Error(response.error || 'Could not save the document selection.');
+  return response.data.application;
 }
 
 export async function getSubmissionMarker(url: string, role?: Pick<Job, 'company' | 'title'>): Promise<string | null> {
@@ -99,7 +106,7 @@ export async function logSubmission(payload: { applicationId: string; submittedA
   return (await send({ type: 'LOG_SUBMISSION', payload })).success;
 }
 
-export async function saveAnswer(input: { question: string; answer: string; answerId?: string; autoFill?: boolean }): Promise<boolean> {
+export async function saveAnswer(input: { question: string; answer: string; scope?: AnswerScope; answerId?: string; autoFill?: boolean }): Promise<boolean> {
   const resp = await send({ type: 'SAVE_ANSWER', payload: input });
   if (!resp.success) console.warn('[Odos] Could not save answer:', resp.error);
   return resp.success;

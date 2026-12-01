@@ -376,7 +376,7 @@ describe('Field Mapper & Canonical Schema (Step 3)', () => {
     expect(resolveCanonicalValue('country', profile)).toBe('United States');
     expect(resolveCanonicalValue('current_company', profile)).toBe('Acme Software');
     expect(resolveCanonicalValue('current_title', profile)).toBe('Senior Engineer');
-    expect(resolveCanonicalValue('work_authorization', profile)).toBe('Yes');
+    expect(resolveCanonicalValue('work_authorization', profile, [], { question: 'Are you authorized to work in the United States?' })).toBe('Yes');
     expect(resolveCanonicalValue('requires_sponsorship', profile)).toBe('No');
   });
 });

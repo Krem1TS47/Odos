@@ -23,7 +23,8 @@ work_authorization:
   requires_sponsorship: false
 
 education:
-  - school: "University of British Columbia"
+  - id: edu_1
+    school: "University of British Columbia"
     degree: "Bachelor of Science"
     field: "Computer Science"
     start_date: "September 2024"
@@ -31,13 +32,15 @@ education:
     gpa: "3.8"
 
 experience:
-  - company: "Samsung"
+  - id: exp_1
+    company: "Samsung"
     title: "Data Engineer Co-op"
     current_role: true
     start_date: "September 2026"
     end_date: ""
     summary: "Big Data Platform - US Team (BDPUS). Designed cloud data migration workflows, deployment automation, and scripts to save network costs, and full-stack web applications for downstream teams to use. Tools: BigQuery, GCS, S3, AWS DataSync, Airflow, Python, C#/.NET, REST, React, JS/TS, Agentic AI"
-  - company: "Wistron"
+  - id: exp_2
+    company: "Wistron"
     title: "Systems Development and Data Analytics Intern"
     current_role: false
     start_date: "May 2026"

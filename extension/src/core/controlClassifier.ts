@@ -51,6 +51,7 @@ export interface ClassifiedControl {
 export function findToggleButtonGroup(container: Element): HTMLElement[] | null {
   const buttons = Array.from(container.querySelectorAll<HTMLElement>(':scope > button, :scope > [role="button"], :scope > [role="radio"]'));
   if (buttons.length < 2 || buttons.length > 6) return null;
+  if (buttons.some(button => button.matches('[role="checkbox"],[role="switch"]'))) return null;
   const toggles = buttons.filter((b) => b.hasAttribute('aria-pressed') || b.hasAttribute('data-option') || b.getAttribute('role') === 'radio' || b.hasAttribute('aria-checked'));
   if (toggles.length !== buttons.length) return null;
   const texts = buttons.map((b) => (b.textContent || '').trim());
@@ -286,7 +287,7 @@ function groupKeyFor(input: HTMLInputElement, doc: Document): string {
   const form = input.closest('form');
   const scope = form ? `form:${Array.from(doc.querySelectorAll('form')).indexOf(form)}` : 'doc';
   const workdayField = input.closest('[data-automation-id^="formField-"]');
-  if (workdayField && workdayField.querySelectorAll(`input[type="${input.type}"]`).length > 1) {
+  if (workdayField) {
     const wrappers = Array.from(doc.querySelectorAll('[data-automation-id^="formField-"]'));
     return `${scope}|workday:${wrappers.indexOf(workdayField)}`;
   }
@@ -328,7 +329,7 @@ function commonContainer(inputs: HTMLInputElement[]): HTMLElement | null {
 export function collectControls(
   root: ParentNode,
   doc: Document = document,
-  options: { deep?: boolean; extraSelector?: string } = {}
+  options: { deep?: boolean; extraSelector?: string; includeElement?: (el: HTMLElement) => boolean } = {}
 ): ClassifiedControl[] {
   const selector = options.extraSelector ? `${CONTROL_SELECTOR}, ${options.extraSelector}` : CONTROL_SELECTOR;
   const elements = (options.deep ? deepQuerySelectorAll(selector, root) : Array.from(root.querySelectorAll(selector))) as HTMLElement[];
@@ -345,7 +346,7 @@ export function collectControls(
   const toggleAnchors = new Map<Element, HTMLElement[]>();
   for (const c of containers) {
     const buttons = findToggleButtonGroup(c);
-    if (!buttons) continue;
+    if (!buttons || options.includeElement && !buttons.every(options.includeElement)) continue;
     toggleAnchors.set(buttons[0], buttons);
     c.querySelectorAll<HTMLElement>('input[type="checkbox"], input[type="radio"]').forEach((i) => seen.add(i));
     buttons.forEach((b) => toggleGroupFor.set(b, buttons));
@@ -360,7 +361,7 @@ export function collectControls(
     : elements;
 
   for (const el of orderedElements) {
-    if (seen.has(el)) continue;
+    if (seen.has(el) || options.includeElement && !options.includeElement(el)) continue;
     seen.add(el);
 
     const toggle = toggleAnchors.get(el);
@@ -501,7 +502,7 @@ const REPEAT_SECTION_SELECTORS: Array<{ section: 'education' | 'experience' | 'w
 /**
  * Determines which repeatable section and row (0-based) an element belongs to.
  */
-export function detectRepeatRow(el: Element): { section: 'education' | 'experience' | 'website'; rowIndex: number } | null {
+export function locateRepeatRow(el: Element): { section: 'education' | 'experience' | 'website'; rowIndex: number; row: Element } | null {
   for (const { section, selector } of REPEAT_ITEM_SELECTORS) {
     let item = el.closest(selector);
     while (item?.matches('[data-automation-id^="education-"], [data-automation-id^="workExperience-"], [data-automation-id^="website-"]') && !isWorkdayRepeatRow(item)) {
@@ -514,12 +515,18 @@ export function detectRepeatRow(el: Element): { section: 'education' | 'experien
     const siblings = isWorkdayRepeatRow(item) ? candidates.filter(isWorkdayRepeatRow) :
       candidates.filter(s => s.parentElement === item?.parentElement);
     const idx = siblings.indexOf(item);
-    return { section, rowIndex: idx >= 0 ? idx : 0 };
+    return { section, rowIndex: idx >= 0 ? idx : 0, row: item };
   }
   for (const { section, selector } of REPEAT_SECTION_SELECTORS) {
-    if (el.closest(selector)) return { section, rowIndex: 0 };
+    const container = el.closest(selector);
+    if (container) return { section, rowIndex: 0, row: container };
   }
   return null;
+}
+
+export function detectRepeatRow(el: Element): { section: 'education' | 'experience' | 'website'; rowIndex: number } | null {
+  const located = locateRepeatRow(el);
+  return located && { section: located.section, rowIndex: located.rowIndex };
 }
 
 export interface DescribeOptions {
@@ -576,7 +583,7 @@ export function describeControl(control: ClassifiedControl, index: number, doc: 
     optionValues = control.groupButtons.map((b) => b.getAttribute('data-option') || (b.textContent || '').trim());
   }
 
-  const repeat = detectRepeatRow(el);
+  const repeat = locateRepeatRow(el);
 
   return {
     id,
@@ -594,6 +601,7 @@ export function describeControl(control: ClassifiedControl, index: number, doc: 
     groupElements: control.groupElements,
     groupButtons: control.groupButtons,
     rowIndex: repeat?.rowIndex,
+    repeatRowElement: repeat?.row,
     repeatSection: repeat?.section
   };
 }

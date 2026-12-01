@@ -1,5 +1,13 @@
 # What keeps Odos from filling job applications correctly
 
+## Workday implementation update · December 1, 2026
+
+Odos now inventories visible Workday questions separately from its supported writers. Before advancing, it rediscovers the step and compares each expected answer with the live widget, including replacement controls, date segments and complete selection sets. A changed answer returns to review with the value Workday displays. For an unfamiliar widget whose value Workday does not expose, the applicant can confirm that individual question on the form. [Question inventory](../extension/src/content/adapters/workdayQuestions.ts) · [Pre-navigation checks](../extension/src/content/run/pageFill.ts) · [Rollback and late-question regressions](../tests/unit/workday_review_gate.test.ts)
+
+The implementation also preserves populated fields, matches repeated rows to profile records, records separate answers for those rows, honors review-only preferences and scopes remembered corrections. The dashboard and build share the profile importer. The popup offers manual copying, and the review panel supports application-specific documents and editable drafts from saved material. Submission detection uses receipt evidence. [Repeated rows](../tests/unit/repeat_row_identity.test.ts) · [Answer policy](../tests/unit/answer_policy.test.ts) · [Documents and drafts](../tests/unit/application_documents.test.ts) · [Profile round trips](../tests/unit/yaml_config.test.ts) · [Receipts](../tests/unit/dedupe.test.ts)
+
+The findings below describe the November audit and its original reproductions.
+
 **Architecture audit · November 30, 2026.** Reviewed the local Odos checkout at `3852826`, including the uncommitted Workday fixes. The competitor evidence comes from the Chrome packages Google served on the audit date and the vendors’ own product guides. The failure cases below used fictional applicant data and local forms.
 
 **The first architectural change should be to what Odos counts as complete.** Today a question can disappear from review because discovery missed its control. A discovered field can earn a verified status for an answer the applicant never authorized. A correctly written value can also keep that status after the employer’s form replaces it. Adding more field mappings would help coverage while leaving all three failures possible. [Discovery](../extension/src/core/controlClassifier.ts#L62) · [Fill and reconciliation](../extension/src/content/autofillEngine.ts#L409) · [Decision to advance](../extension/src/content/run/applicationRun.ts#L84)

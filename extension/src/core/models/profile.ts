@@ -37,7 +37,7 @@ export const ContactInfoSchema = z.object({
 
 export const WorkAuthorizationSchema = z.object({
   authorizedCountries: z.array(z.string()).default([]),
-  requiresSponsorship: z.boolean().default(false)
+  requiresSponsorship: z.boolean().nullable().default(null)
 });
 
 export const PreferencesSchema = z.object({
@@ -75,7 +75,12 @@ export const ExperienceItemSchema = z.object({
   isCurrent: z.boolean().default(false)
 });
 
+export const DocumentRoleSchema = z.enum(['resume', 'cover_letter', 'other']);
+export type DocumentRole = z.infer<typeof DocumentRoleSchema>;
+
 export const ResumeMetadataSchema = z.object({
+  /** Metadata written before document roles existed describes a résumé. */
+  role: DocumentRoleSchema.optional(),
   id: z.string().default(() => crypto.randomUUID()),
   label: z.string().default('Default Resume'),
   fileName: z.string(),
@@ -163,7 +168,7 @@ export const DEFAULT_PROFILE: Profile = {
   },
   workAuthorization: {
     authorizedCountries: [],
-    requiresSponsorship: false
+    requiresSponsorship: null
   },
   preferences: {
     availability: '',

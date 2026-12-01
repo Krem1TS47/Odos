@@ -48,10 +48,19 @@ import {
   fillRadioGroup,
   fillSelect,
   fillTextField,
-  reconcileField
+  answerTokens,
+  sameChoices
 } from '../core/filler';
-import { STORED_ANSWER_FLOOR, findBestStoredAnswer, rankStoredAnswers } from '../core/answerMatcher';
+import { hasAnswer, hasPartialAnswer, isValidAnswer, readChoices, readFieldValue, readFileSignature, verifyFieldCommit } from './run/fieldValues';
+import { bindRepeatRows } from '../core/repeatRowIdentity';
+import { STORED_ANSWER_FLOOR, findBestStoredAnswer, normalizeQuestion, rankStoredAnswers } from '../core/answerMatcher';
 import { SemanticMatchFn } from '../core/semantic/types';
+import { documentForRole, roleForUpload } from '../core/applicationDocuments';
+import { isEssayQuestion, reviewableDraft } from '../core/essayDrafts';
+import { sectionCanonical } from '../core/repeatRowFields';
+import { AnswerContext, answersForContext } from '../core/answerPolicy';
+import { compatibleEligibilityPattern, eligibilityKind, immigrationQuestion } from '../core/workEligibility';
+export { sectionCanonical };
 
 export interface FillResult {
   /** Fields with status verified or unverified. */
@@ -66,6 +75,7 @@ export interface FillResult {
 export interface AutofillPayload extends BaseAutofillPayload {
   /** Optional semantic tier (content script bridges to the background provider). */
   semanticMatch?: SemanticMatchFn;
+  answerContext?: AnswerContext;
 }
 
 export interface ResolvedValue {
@@ -76,43 +86,20 @@ export interface ResolvedValue {
   source: FillSource;
   answerCategory?: StoredAnswerCategory;
   answerId?: string;
+  reviewOnly?: boolean;
 }
 
-/**
- * Normalizes string for matching (lowercase, alphanumeric only)
- */
-function normalizeText(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Inside a repeatable education/experience/website row, generic labels ("Start date",
- * "Company") map to the row's canonical fields rather than the global ones.
- */
-export function sectionCanonical(field: FormField): CanonicalField | undefined {
-  if (!field.repeatSection) return undefined;
-  const l = field.label.toLowerCase();
-  if (field.repeatSection === 'education') {
-    if (/school|university|college|institution/.test(l)) return 'education_school';
-    if (/degree|qualification/.test(l)) return 'education_degree';
-    if (/field of study|major|discipline|area of study|concentration/.test(l)) return 'education_field';
-    if (/gpa|grade/.test(l)) return 'education_gpa';
-    if (/start|from|begin/.test(l)) return 'education_start_date';
-    if (/end|to\b|graduat|completion|complete/.test(l)) return 'education_end_date';
+function answerCandidates(field: FormField, answers: StoredAnswer[], context?: AnswerContext): StoredAnswer[] {
+  const scoped = answersForContext(answers, context);
+  if (!eligibilityKind(field.label)) {
+    if (!immigrationQuestion(field.label)) return scoped;
+    // Citizenship, residence permits and visa status are separate from an address or the right to work.
+    return scoped.filter(answer => answer.questionPatterns.some(pattern => normalizeQuestion(pattern) === normalizeQuestion(field.label)));
   }
-  if (field.repeatSection === 'experience') {
-    if (/company|employer|organization|organisation/.test(l)) return 'experience_company';
-    if (/description|responsibilit|summary|duties|accomplish/.test(l)) return 'experience_summary';
-    if (/currently work|current (job|position)/.test(l) && field.type === 'checkbox') return 'experience_current';
-    if (/title|role|position/.test(l)) return 'experience_title';
-    if (/start|from|begin/.test(l)) return 'experience_start_date';
-    if (/end|to\b|until|through/.test(l)) return 'experience_end_date';
-  }
-  if (field.repeatSection === 'website') {
-    if (/type|kind/.test(l)) return 'website_type';
-    if (/url|link|website|address/.test(l)) return 'website';
-  }
-  return undefined;
+  return scoped.map(answer => ({
+    ...answer,
+    questionPatterns: answer.questionPatterns.filter(pattern => compatibleEligibilityPattern(field.label, pattern, answer.scope?.kind === 'application'))
+  })).filter(answer => answer.questionPatterns.length > 0);
 }
 
 function websiteForRow(profile: Profile, row: number): { url: string; type: string } | null {
@@ -130,10 +117,28 @@ function websiteForRow(profile: Profile, row: number): { url: string; type: stri
 export function mapFieldValue(
   field: FormField,
   profile: Profile,
-  answers: StoredAnswer[]
+  answers: StoredAnswer[],
+  context?: AnswerContext
 ): ResolvedValue | null {
-  const normLabel = normalizeText(field.label);
-  const rowIndex = field.rowIndex ?? 0;
+  if (field.type === 'manual' || field.manualOnlyReason || isEssayQuestion(field)) return null;
+  answers = answerCandidates(field, answers, context);
+  const rowIndex = field.profileRowIndex ?? field.rowIndex ?? 0;
+
+  // A matching review preference applies even inside a known profile row.
+  const best = findBestStoredAnswer(field.label, answers);
+  let stored: ResolvedValue | undefined;
+  if (best && best.score >= STORED_ANSWER_FLOOR) {
+    stored = {
+      value: best.answer.answer,
+      confidence: best.answer.autoFill ? 'high' : 'medium',
+      reason: `answer:${best.strategy}:${best.score.toFixed(2)}`,
+      source: 'answer',
+      answerCategory: best.answer.category,
+      answerId: best.answer.id,
+      reviewOnly: !best.answer.autoFill
+    };
+    if (stored.reviewOnly) return stored;
+  }
 
   // 0. Row-aware canonical inside repeatable sections
   const rowCanonical = sectionCanonical(field);
@@ -155,19 +160,8 @@ export function mapFieldValue(
     }
   }
 
-  // 1. Stored answers via the scored lexical matcher (best across all answers)
-  const best = findBestStoredAnswer(field.label, answers);
-  if (best && best.score >= STORED_ANSWER_FLOOR) {
-    return {
-      value: best.answer.answer,
-      confidence: best.answer.autoFill ? 'high' : 'medium',
-      reason: `answer:${best.strategy}:${best.score.toFixed(2)}`,
-      source: 'answer',
-      answerCategory: best.answer.category,
-      answerId: best.answer.id
-    };
-  }
-  if (field.repeatSection) return null;
+  if (stored) return stored;
+  if (field.repeatSection || (immigrationQuestion(field.label) && !eligibilityKind(field.label))) return null;
 
   // 2. Canonical scored mapper (autocomplete -> known ids -> label regex -> heuristics)
   const mapping = mapElementToCanonical(field.element, {
@@ -177,9 +171,11 @@ export function mapFieldValue(
     labelText: field.label
   });
 
-  if (mapping.canonical && mapping.confidence >= 0.6) {
-    const value = resolveCanonicalValue(mapping.canonical, profile, answers, { rowIndex });
-    if (isFieldSensitive(mapping.canonical) && !value) {
+  const legal = eligibilityKind(field.label);
+  const canonical = legal || mapping.canonical;
+  if (canonical && (legal || mapping.confidence >= 0.6)) {
+    const value = resolveCanonicalValue(canonical, profile, answers, { rowIndex, question: field.label, jobCountry: context?.jobCountry });
+    if (isFieldSensitive(canonical) && !value) {
       return null; // Sensitive: blank unless explicitly configured
     }
     if (value) {
@@ -187,75 +183,49 @@ export function mapFieldValue(
         value,
         confidence: mapping.confidence >= 0.85 ? 'high' : 'medium',
         reason: mapping.reason,
-        canonical: mapping.canonical,
+        canonical,
         source: 'profile'
       };
     }
-  }
-
-  // 3. Fallback heuristics for legal / authorization questions
-  if (
-    normLabel.includes('authorized to work') ||
-    normLabel.includes('work authorization') ||
-    field.name.toLowerCase().includes('work_auth')
-  ) {
-    const isAuthorized = profile.workAuthorization.authorizedCountries.length > 0;
-    return {
-      value: isAuthorized ? 'Yes' : 'No',
-      confidence: 'high',
-      reason: 'profile:workAuthorization',
-      canonical: 'work_authorization',
-      source: 'heuristic'
-    };
-  }
-
-  if (
-    normLabel.includes('sponsorship') ||
-    normLabel.includes('require visa') ||
-    field.name.toLowerCase().includes('sponsorship')
-  ) {
-    return {
-      value: profile.workAuthorization.requiresSponsorship ? 'Yes' : 'No',
-      confidence: 'high',
-      reason: 'profile:sponsorship',
-      canonical: 'requires_sponsorship',
-      source: 'heuristic'
-    };
   }
 
   return null;
 }
 
 /**
- * Lexical tiers first; when they fail, asks the semantic tier (if provided) to pick a
- * stored answer or an option. Returns null when nothing is confident enough.
+ * Lexical tiers first. The semantic tier can identify an applicable saved answer. The
+ * widget writer matches that answer to an option after the saved preference is checked.
  */
 export async function resolveFieldValue(field: FormField, payload: AutofillPayload): Promise<ResolvedValue | null> {
-  const lexical = mapFieldValue(field, payload.profile, payload.answers);
+  const lexical = mapFieldValue(field, payload.profile, payload.answers, payload.answerContext);
   if (lexical) return lexical;
 
-  if (!payload.semanticMatch || field.type === 'file') return null;
+  if (isEssayQuestion(field) || !payload.semanticMatch || field.type === 'file' || field.type === 'manual' || field.manualOnlyReason) return null;
+  // A model cannot infer a missing legal or demographic fact from the available options.
+  if (eligibilityKind(field.label) || immigrationQuestion(field.label) || isFieldSensitive(mapElementToCanonical(field.element, {
+    id: field.id, name: field.name, type: field.type, labelText: field.label
+  }).canonical)) return null;
   if (!field.label || field.label.trim().length < 4) return null;
 
-  const ranked = rankStoredAnswers(field.label, payload.answers, 8);
-  const candidates = (ranked.length > 0 ? ranked.map((r) => r.answer) : payload.answers.slice(0, 12)).map((a) => ({
+  const bank = answerCandidates(field, payload.answers, payload.answerContext);
+  const ranked = rankStoredAnswers(field.label, bank, 8);
+  const candidates = (ranked.length > 0 ? ranked.map((r) => r.answer) : bank.slice(0, 12)).map((a) => ({
     id: a.id,
     answer: a.answer,
     patterns: a.questionPatterns
   }));
-  if (candidates.length === 0 && !(field.options && field.options.length > 0)) return null;
+  if (candidates.length === 0) return null;
 
   try {
     const decision = await payload.semanticMatch({
       question: field.label,
       section: field.repeatSection,
       fieldType: field.type,
-      options: field.options,
       candidates
     });
     if (!decision || decision.kind === 'none') return null;
     if (decision.kind === 'answer') {
-      const answer = payload.answers.find((a) => a.id === decision.answerId);
+      const answer = bank.find((a) => a.id === decision.answerId && candidates.some(c => c.id === a.id));
       if (!answer) return null;
       return {
         value: answer.answer,
@@ -263,14 +233,11 @@ export async function resolveFieldValue(field: FormField, payload: AutofillPaylo
         reason: `ai:answer:${decision.confidence.toFixed(2)}`,
         source: 'ai',
         answerCategory: answer.category,
-        answerId: answer.id
+        answerId: answer.id,
+        reviewOnly: !answer.autoFill
       };
     }
-    if (decision.kind === 'option' && payload.adapterId !== 'workday' && field.options && decision.optionIndex !== undefined) {
-      const text = field.options[decision.optionIndex];
-      if (!text) return null;
-      return { value: text, confidence: 'medium', reason: `ai:option:${decision.confidence.toFixed(2)}`, source: 'ai' };
-    }
+
   } catch (err) {
     console.warn('[Odos] Semantic tier failed; continuing without it:', err);
   }
@@ -290,6 +257,15 @@ function stripPhonePrefix(field: FormField, value: string): string {
  * panel's "Fill" action goes through exactly the same path as autofill.
  */
 export async function fillFieldWithValue(field: FormField, value: string, hintCategory?: string): Promise<FillOutcome> {
+  if (field.manualOnlyReason || field.type === 'manual') return { status: 'skipped', reason: field.manualOnlyReason || 'unsupported_control' };
+  const outcome = await writeFieldValue(field, value, hintCategory);
+  if (outcome.status === 'verified' && !verifyFieldCommit({ ...field, matchedValue: outcome.value, matchedChoices: outcome.choices })) {
+    return { ...outcome, status: 'unverified', displayed: readFieldValue(field), reason: 'value_not_retained' };
+  }
+  return outcome;
+}
+
+async function writeFieldValue(field: FormField, value: string, hintCategory?: string): Promise<FillOutcome> {
   const el = field.element;
   if (field.dateParts || el.matches('input[type="date"], input[type="month"]')) return fillDate(field, value);
   switch (field.type) {
@@ -336,7 +312,65 @@ function recordOutcome(field: FormField, outcome: FillOutcome, resolved: Resolve
   }
   if (outcome.status === 'verified' || outcome.status === 'unverified') {
     field.matchedValue = outcome.value;
+    field.matchedChoices = outcome.choices;
   }
+}
+
+/** Populate only blank fields. Existing data may come from the user or the employer. */
+function preserveExistingAnswer(field: FormField, intended: ResolvedValue | null): boolean {
+  const partial = hasPartialAnswer(field);
+  if (!partial && !hasAnswer(field)) return false;
+  field.source = 'existing';
+  field.fileSignature = readFileSignature(field);
+  field.matchedValue = readFieldValue(field);
+  field.matchedChoices = undefined;
+  field.suggestion = undefined;
+  field.status = 'skipped';
+  field.statusReason = 'existing_answer';
+  if (partial || !isValidAnswer(field)) {
+    field.status = 'unverified';
+    field.statusReason = 'existing_answer_incomplete';
+  } else if (intended && (field.multiple || field.type === 'checkbox_group')) {
+    const actual = readChoices(field);
+    field.matchedChoices = actual;
+    if (!sameChoices(actual, answerTokens(intended.value, field.options || actual))) {
+      field.status = 'unverified';
+      field.statusReason = 'existing_selection_conflict';
+      field.suggestion = { text: intended.value, score: 1, source: 'answer' };
+    }
+  }
+  return true;
+}
+
+function identifyDocument(field: FormField, payload: AutofillPayload) {
+  const role = roleForUpload(field);
+  const metadata = documentForRole(payload.profile, payload.documentSelections, role);
+  // Older entry points can supply a default résumé directly when no registry exists.
+  const legacy = role === 'resume' && !payload.profile.resumes.length && !payload.documentSelections && payload.resumeFile;
+  const binary = metadata ? payload.documents?.[role] ?? (role === 'resume' ? payload.resumeFile : null) : legacy;
+  field.documentRole = role;
+  field.documentFileName = metadata?.fileName ?? (legacy ? legacy.fileName : undefined);
+  if (!binary || !binary.data || metadata && (binary.id !== metadata.id || binary.fileName !== metadata.fileName)) return;
+  return binary;
+}
+
+/** Used by autofill for blank inputs, or by an explicit attach action to replace an existing file. */
+export function attachApplicationDocument(field: FormField, payload: AutofillPayload): FillOutcome {
+  const binary = identifyDocument(field, payload);
+  if (payload.adapterId === 'workday') return { status: 'skipped', reason: 'workday_upload_requires_human' };
+  if (!(field.element instanceof HTMLInputElement) || field.element.type !== 'file' || field.manualOnlyReason ||
+      field.documentRole === 'other') return { status: 'skipped', reason: 'document_requires_human' };
+  if (payload.documentSelections?.[field.documentRole!] === null) return { status: 'skipped', reason: 'document_requires_human' };
+  if (!binary) return { status: 'failed', reason: 'no_' + field.documentRole + '_available' };
+  const accepts = field.element.accept.toLowerCase().split(',').map(a => a.trim()).filter(Boolean);
+  const type = binary.fileType.toLowerCase();
+  const name = binary.fileName.toLowerCase();
+  if (accepts.length && !accepts.some(a => a.startsWith('.') ? name.endsWith(a) :
+      a.endsWith('/*') ? type.startsWith(a.slice(0, -1)) : type === a)) return { status: 'failed', reason: 'document_type_rejected' };
+  if (binary.data instanceof File && binary.data.name !== binary.fileName) return { status: 'failed', reason: 'attachment_not_retained' };
+  if (!fillFileInput(field.element, binary)) return { status: 'failed', reason: 'attachment_not_retained' };
+  field.fileSignature = readFileSignature(field);
+  return { status: 'verified', value: binary.fileName, reason: 'attachment_retained' };
 }
 
 /**
@@ -349,53 +383,82 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
   let verifiedCount = 0;
   let unverifiedCount = 0;
 
-  const isWorkday = payload.adapterId === 'workday';
+  if (fields.some(f => f.repeatSection && !f.repeatRowKey)) bindRepeatRows(fields, payload.profile);
 
   for (const field of fields) {
-    // 1. File upload (resume / CV)
+    if (field.type === 'file') identifyDocument(field, payload);
+    if (field.manualOnlyReason || field.type === 'manual') {
+      field.status = 'skipped';
+      field.statusReason = field.manualOnlyReason || 'unsupported_control';
+      emptyFields.push(field);
+      continue;
+    }
+    if (field.status === 'verified') {
+      if (verifyFieldCommit(field)) verifiedCount++;
+      else {
+        field.status = 'unverified';
+        field.statusReason = 'value_not_retained';
+        unverifiedCount++;
+      }
+      filledFields.push(field);
+      continue;
+    }
+    // Files use a binary source. Other fields resolve first so edits made while
+    // an asynchronous answer lookup is running are visible before any write.
+    const resolved = field.type === 'file' || (hasAnswer(field) && !field.multiple && field.type !== 'checkbox_group') ||
+      hasPartialAnswer(field) ? null : await resolveFieldValue(field, payload);
+    if (!field.element.isConnected) {
+      field.status = 'skipped';
+      field.statusReason = 'control_replaced';
+      emptyFields.push(field);
+      continue;
+    }
+    if (preserveExistingAnswer(field, resolved)) {
+      if (field.status === 'unverified') {
+        unverifiedCount++;
+        filledFields.push(field);
+      } else emptyFields.push(field);
+      const current = readFieldValue(field);
+      if (current) snapshot[field.name || field.id] = current;
+      continue;
+    }
     if (field.type === 'file') {
-      const isResume =
-        field.name.toLowerCase().includes('resume') ||
-        field.id.toLowerCase().includes('resume') ||
-        field.label.toLowerCase().includes('resume') ||
-        field.label.toLowerCase().includes('cv');
+      const outcome = attachApplicationDocument(field, payload);
+      recordOutcome(field, outcome, null);
+      if (outcome.status === 'verified') {
+        field.source = 'resume';
+        field.confidence = 'high';
+        field.matchedReason = 'document:' + field.documentRole;
+        verifiedCount++;
+        filledFields.push(field);
+        snapshot[field.name || field.id] = '[Uploaded: ' + outcome.value + ']';
+      } else emptyFields.push(field);
+      continue;
+    }
 
-      // Workday invariant: programmatic file injection crashes Workday's uploader, so the
-      // adapter id (not page sniffing) decides the skip.
-      if (isWorkday) {
-        field.status = 'skipped';
-        field.statusReason = 'workday_upload_requires_human';
-        emptyFields.push(field);
-        continue;
-      }
-
-      if (isResume && payload.resumeFile && payload.resumeFile.data) {
-        const success = fillFileInput(field.element as HTMLInputElement, payload.resumeFile);
-        if (success) {
-          field.matchedValue = payload.resumeFile.fileName;
-          field.confidence = 'high';
-          field.matchedReason = 'resume:default';
-          field.source = 'resume';
-          field.status = 'verified';
-          filledFields.push(field);
-          verifiedCount++;
-          snapshot[field.name || field.id] = `[Uploaded: ${payload.resumeFile.fileName}]`;
-          continue;
-        }
-      }
-
-      field.status = 'failed';
-      field.statusReason = isResume ? 'no_resume_available' : 'file_not_resume';
+    if (isEssayQuestion(field)) {
+      const draft = reviewableDraft(field.label, payload.profile, answersForContext(payload.answers, payload.answerContext));
+      field.status = 'skipped';
+      field.statusReason = draft ? 'review_draft' : 'no_match';
+      field.suggestion = draft ? { text: draft.text, score: 1, source: 'answer' } : undefined;
+      field.answerId = draft?.answerId;
       emptyFields.push(field);
       continue;
     }
 
     // 2. Value mapping
-    const resolved = await resolveFieldValue(field, payload);
+    if (resolved?.reviewOnly) {
+      field.status = 'skipped';
+      field.statusReason = 'answer_requires_review';
+      field.answerId = resolved.answerId;
+      field.suggestion = { text: resolved.value, score: 1, source: 'answer' };
+      emptyFields.push(field);
+      continue;
+    }
     if (!resolved || !resolved.value) {
       field.status = 'failed';
       field.statusReason = 'no_match';
-      const ranked = rankStoredAnswers(field.label, payload.answers, 1);
+      const ranked = rankStoredAnswers(field.label, answerCandidates(field, payload.answers, payload.answerContext), 1);
       if (ranked.length > 0 && ranked[0].score >= 0.5) {
         field.suggestion = { text: ranked[0].answer.answer, score: ranked[0].score, source: 'answer' };
       }
@@ -426,12 +489,14 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
     }
   }
 
-  // Post-fill reconciliation: frameworks may wipe a text value during re-render.
+  // Some pages roll a value back asynchronously. Preserve the discrepancy for review.
   await new Promise((r) => setTimeout(r, 50));
   for (const f of filledFields) {
-    const textLike = f.element instanceof HTMLInputElement || f.element instanceof HTMLTextAreaElement;
-    if (textLike && !f.dateParts && ['text', 'textarea', 'email', 'url', 'tel'].includes(f.type) && f.matchedValue) {
-      reconcileField(f.element, f.matchedValue);
+    if (f.status === 'verified' && !verifyFieldCommit(f)) {
+      f.status = 'unverified';
+      f.statusReason = 'value_not_retained';
+      verifiedCount--;
+      unverifiedCount++;
     }
   }
 

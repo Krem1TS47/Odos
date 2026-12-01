@@ -6,6 +6,7 @@ import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import { Card, CardContent } from '../components/ui/card';
 import { Separator } from '../components/ui/separator';
+import { ProfileCopy } from './ProfileCopy';
 
 export const App: React.FC = () => {
   const [currentUrl, setCurrentUrl] = useState<string>('');
@@ -30,6 +31,7 @@ export const App: React.FC = () => {
           setCurrentUrl(tab.url);
           if (tab.id) {
             chrome.tabs.sendMessage(tab.id, { type: 'GET_DETECTION' }, (response) => {
+              if (chrome.runtime.lastError) return;
               if (response?.success && response.detection) {
                 setDetectedAts(response.detection.ats);
                 setConfidence(response.detection.confidence);
@@ -116,7 +118,7 @@ export const App: React.FC = () => {
             chrome.runtime.sendMessage({ type: 'INJECT_CONTENT_SCRIPT', tabId }, (inj) => {
               if (chrome.runtime.lastError || !inj?.success) {
                 setIsRunning(false);
-                setStatusMessage('Odos cannot run on this page (browser pages and the Chrome Web Store are blocked).');
+                setStatusMessage('Autofill is unavailable on this page. Use Copy from profile to enter your details.');
                 return;
               }
               setTimeout(() => run(true), 300);
@@ -125,7 +127,7 @@ export const App: React.FC = () => {
           }
           setIsRunning(false);
           if (err) {
-            setStatusMessage('No application form found in this tab. Open the application page itself (not the job description) and try again.');
+            setStatusMessage('Open the application form to try autofill, or use Copy from profile.');
           } else if (response?.success === false) {
             setStatusMessage(response.error || 'Odos could not fill this page.');
           } else if (response?.status) {
@@ -251,6 +253,7 @@ export const App: React.FC = () => {
             <Sparkles className="h-3.5 w-3.5" />
             {isRunning ? 'Prefilling Form...' : 'Prefill Application'}
           </Button>
+          <ProfileCopy editProfile={() => handleOpenDashboard('profile')} />
 
           <Button
             variant="outline"

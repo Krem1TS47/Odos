@@ -1,4 +1,4 @@
-import { Job, Profile, StoredAnswer } from '../../core/models';
+import { Application, DocumentRole, Job, Profile, StoredAnswer } from '../../core/models';
 import { CanonicalField } from '../../core/fieldSchema';
 import { CaptchaDetection } from '../captcha';
 import { PageNavigator } from '../../core/navigation';
@@ -16,6 +16,7 @@ export type FormFieldType =
   | 'checkbox'
   | 'radio_group'
   | 'checkbox_group'
+  | 'manual'
   | 'button_group';
 
 /** How a dropdown is driven (eng review R2). */
@@ -24,7 +25,7 @@ export type DropdownVariant = 'native' | 'searchable' | 'listbox-button' | 'data
 /** Outcome of a fill attempt (eng review R1). */
 export type FillStatus = 'verified' | 'unverified' | 'failed' | 'skipped';
 
-export type FillSource = 'profile' | 'answer' | 'heuristic' | 'ai' | 'resume' | 'manual';
+export type FillSource = 'profile' | 'answer' | 'heuristic' | 'ai' | 'resume' | 'manual' | 'existing';
 
 export interface FillSuggestion {
   text: string;
@@ -35,6 +36,12 @@ export interface FillSuggestion {
 export type ConfidenceLevel = 'high' | 'medium' | 'low' | 'unmatched';
 
 export interface FormField {
+  /** Identifies the logical question within a step, including its repeated record. */
+  questionKey?: string;
+  /** The applicant explicitly confirmed an opaque control on this rendering. */
+  confirmedOnForm?: boolean;
+  missingFromStep?: boolean;
+  removalReviewed?: boolean;
   id: string;
   name: string;
   label: string;
@@ -62,7 +69,20 @@ export interface FormField {
   rowIndex?: number;
   /** Which repeatable section the field sits in, when detected. */
   repeatSection?: 'education' | 'experience' | 'website';
+  /** Profile record matched to this row independently of the DOM ordering. */
+  profileRowIndex?: number;
+  repeatRowElement?: Element;
+  repeatRowKey?: string;
+  manualOnlyReason?: 'unsupported_control' | 'ambiguous_repeat_row' | 'unmatched_repeat_row';
+  /** Elements that expose the answer to an otherwise unsupported question. */
+  manualControls?: HTMLElement[];
+  documentRole?: DocumentRole;
+  documentFileName?: string;
   matchedValue?: string;
+  /** Metadata of every file retained by the native input at verification. */
+  fileSignature?: string;
+  /** Canonical option labels selected by a multi-choice writer, including punctuation. */
+  matchedChoices?: string[];
   confidence?: ConfidenceLevel | number;
   matchedReason?: string;
   canonical?: CanonicalField;
@@ -82,11 +102,16 @@ export interface AutofillPayload {
   answers: StoredAnswer[];
   /** Adapter that discovered the fields (e.g. 'workday'); drives ATS-specific invariants. */
   adapterId?: string;
-  resumeFile?: {
-    fileName: string;
-    fileType: string;
-    data: ArrayBuffer | Blob;
-  } | null;
+  resumeFile?: DocumentBinary | null;
+  documents?: Partial<Record<DocumentRole, DocumentBinary>>;
+  documentSelections?: Application['documentSelections'];
+}
+
+export interface DocumentBinary {
+  id?: string;
+  fileName: string;
+  fileType: string;
+  data: ArrayBuffer | Blob;
 }
 
 export interface FillReportItem {

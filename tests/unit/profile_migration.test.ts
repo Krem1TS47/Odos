@@ -80,8 +80,8 @@ describe('Canonical resolver coverage (every key resolves to something or null, 
     current_company: 'Acme', current_title: 'Engineer', education_school: 'MIT', education_degree: 'BS', education_field: 'CS',
     education_start_date: '2016', education_end_date: '2020', education_gpa: '3.9', experience_company: 'Acme', experience_title: 'Engineer',
     experience_start_date: '2020-06', experience_end_date: 'Present', experience_summary: null, website_type: 'LinkedIn', resume: 'ada.pdf',
-    cover_letter: 'Dear team', salary_expectation: '$150,000', start_date: 'Immediately', notice_period: '2 weeks', work_authorization: 'Yes',
-    requires_sponsorship: 'No', relocation: 'Yes', referral_source: 'LinkedIn', pronouns: 'she/her', eeo_gender: null, eeo_race: 'Asian',
+    cover_letter: 'Dear team', salary_expectation: '$150,000', start_date: 'Immediately', notice_period: '2 weeks', work_authorization: null,
+    requires_sponsorship: 'No', relocation: 'Yes', referral_source: 'LinkedIn', pronouns: 'she/her', eeo_gender: null, eeo_race: null,
     eeo_veteran: null, eeo_disability: null, experience_current: 'Yes', skills: 'TypeScript'
   };
 

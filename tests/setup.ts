@@ -1,6 +1,22 @@
 import 'fake-indexeddb/auto';
 import { vi } from 'vitest';
 
+// jsdom has a native FileList setter and FormData reader but no DataTransfer
+// constructor. Feed those real implementations so tests detect cosmetic uploads.
+if (typeof DataTransfer === 'undefined') {
+  const { implForWrapper } = require('jsdom/lib/jsdom/living/generated/utils.js');
+  class TestDataTransfer {
+    readonly files: FileList;
+    constructor() {
+      const input = document.createElement('input');
+      input.type = 'file';
+      this.files = input.files!;
+    }
+    readonly items = { add: (file: File) => implForWrapper(this.files).push(implForWrapper(file)) };
+  }
+  vi.stubGlobal('DataTransfer', TestDataTransfer);
+}
+
 // Global mock for chrome extension APIs in unit tests
 const storageMock: Record<string, any> = {};
 

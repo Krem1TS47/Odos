@@ -162,6 +162,7 @@ export function findBestStoredAnswer(label: string, answers: StoredAnswer[]): An
 export function findStoredAnswerByKeywords(answers: StoredAnswer[], keywords: string[]): StoredAnswer | undefined {
   let best: { answer: StoredAnswer; score: number } | null = null;
   for (const answer of answers) {
+    if (!answer.autoFill) continue;
     for (const pattern of answer.questionPatterns || []) {
       const patternTokens = contentTokens(pattern);
       for (const kw of keywords) {

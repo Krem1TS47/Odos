@@ -47,7 +47,7 @@ describe('Review panel learning loop (R1 status rows, R7 answer-in-panel, save-o
     const panel = new ReviewPanelController({ job: { company: 'Acme' }, filledFields: [], emptyFields: [field], onConfirmSubmitted: vi.fn(), onFillField });
     panel.render();
     const shadow = (panel as any).shadow as ShadowRoot;
-    const input = shadow.querySelector('.inline-answer input') as HTMLInputElement;
+    const input = shadow.querySelector('.inline-answer textarea') as HTMLTextAreaElement;
     input.value = 'Mission';
     (shadow.querySelector('button[data-action="remember"]') as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 0));
@@ -62,7 +62,8 @@ describe('Review panel learning loop (R1 status rows, R7 answer-in-panel, save-o
     const shadow = (panel as any).shadow as ShadowRoot;
     expect(shadow.querySelector('.check-badge')?.textContent).toContain('United States');
     expect(shadow.querySelector('.stat-label')?.parentElement?.textContent).toContain('1');
-    expect(shadow.textContent).toContain('to check');
+    expect(shadow.querySelector('#tab-review .stat-num')?.textContent).toBe('1');
+    expect(shadow.querySelector('#tab-filled .stat-num')?.textContent).toBe('0');
     panel.destroy();
   });
 

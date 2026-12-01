@@ -4,7 +4,7 @@ type DateParts = NonNullable<FormField['dateParts']>;
 type DateValues = Partial<Record<keyof DateParts, string>>;
 
 // Parse calendar components directly. A month or a day missing from the profile stays unknown.
-function parseDate(value: string): DateValues | null {
+export function parseDate(value: string): DateValues | null {
   const text = value.trim();
   const iso = /^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?$/.exec(text);
   const monthYear = /^(\d{1,2})\/(\d{4})$/.exec(text);

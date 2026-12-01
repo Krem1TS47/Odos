@@ -1,37 +1,25 @@
 import { repository } from '../core/storage/repository';
 import bundledConfig from '../core/config/bundledConfig.json';
 import { PromptApiProvider, SemanticMatcher, SemanticRequest } from '../core/semantic';
+import { documentForRole } from '../core/applicationDocuments';
 import { loadSettings } from '../core/settings';
 
 // Semantic tier (eng review R6b): the on-device Prompt API is reachable from extension
 // contexts, so the content script asks the worker over messaging. Unavailable => null.
 const semanticMatcher = new SemanticMatcher(new PromptApiProvider(), { timeoutMs: 2500 });
 
-// Keep the extension's data in step with config/*.yaml (bundled at build time).
-//  - First install: seed everything.
-//  - Later builds: re-sync automatically when the bundle changed AND the profile has not been
-//    edited in the dashboard since the last sync. Otherwise leave it and let the dashboard
-//    show the drift banner ("Reload from YAML").
-//  - Stored answers always sync by stable id (ans_N); answers learned on pages are untouched.
-async function syncBundledConfig(): Promise<void> {
-  const bundledAt = (bundledConfig as any).bundledAt as string | undefined;
-  const meta = (await chrome.storage.local.get('odos_sync')).odos_sync as { bundledAt?: string; syncedAt?: number } | undefined;
-  const updatedAt = await repository.getProfileUpdatedAt();
-  const editedSinceSync = Boolean(meta?.syncedAt && updatedAt && Date.parse(updatedAt) > meta.syncedAt + 5000);
-  const bundleChanged = !meta || meta.bundledAt !== bundledAt;
-
-  let force = false;
-  if (meta && bundleChanged && !editedSinceSync) force = true;
-
-  const result = await repository.syncFromYamlConfig(bundledConfig as any, force);
-  if (!result.updated) {
-    // Profile kept (user data or dashboard edits): still bring bundled answers up to date.
-    for (const ans of (bundledConfig as any).answers || []) {
-      await repository.upsertAnswer(ans);
-    }
-  }
-  await chrome.storage.local.set({ odos_sync: { bundledAt, syncedAt: Date.now(), profileSynced: result.updated || meta?.bundledAt === bundledAt } });
-  console.log(`[Odos] config sync: ${result.updated ? 'profile+answers synced from YAML' : 'answers synced; profile kept'} (bundle ${bundledAt})`);
+// Keep the last seed (without file bytes) so an extension update can distinguish
+// bundled defaults from an applicant's edited profile, opt-outs and deletions.
+async function syncBundledConfig(force = false) {
+  const config = bundledConfig as unknown as import('../core/storage/repository').YamlSeed & {
+    bundledAt: string; defaultResume?: { fileName: string; fileType: string; dataBase64: string } | null
+  };
+  const meta = (await chrome.storage.local.get('odos_sync')).odos_sync;
+  const result = await repository.syncFromYamlConfig(config, force, meta?.seed);
+  await chrome.storage.local.set({
+    odos_sync: { bundledAt: config.bundledAt, seed: { profile: config.profile, answers: config.answers, defaultResumeName: config.defaultResume?.fileName } }
+  });
+  return result;
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -118,7 +106,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'GET_PAGE_DATA': {
           const profile = await repository.getProfile();
           const answers = await repository.listAnswers();
-          const defaultResumeMeta = profile.resumes.find((r) => r.isDefault) || profile.resumes[0];
+          const defaultResumeMeta = documentForRole(profile, undefined, 'resume');
 
           let defaultResumeBlob = null;
           if (defaultResumeMeta) {
@@ -135,6 +123,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               settings: await loadSettings()
             }
           });
+          break;
+        }
+
+        case 'SET_APPLICATION_DOCUMENT': {
+          const application = await repository.setApplicationDocument(message.applicationId, message.role, message.documentId);
+          sendResponse({ success: true, data: { application } });
           break;
         }
 
@@ -233,8 +227,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
 
         case 'SAVE_ANSWER': {
-          const { question, answer, answerId, category, autoFill } = message.payload || {};
-          const saved = await repository.rememberAnswer({ question, answer, answerId, category, autoFill });
+          const { question, answer, answerId, category, autoFill, scope } = message.payload || {};
+          const saved = await repository.rememberAnswer({ question, answer, answerId, category, autoFill, scope });
           sendResponse({ success: true, data: { answer: saved } });
           break;
         }
@@ -253,8 +247,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
 
         case 'SYNC_FROM_REPO_CONFIG': {
-          const result = await repository.syncFromYamlConfig(bundledConfig as any, true);
-          await chrome.storage.local.set({ odos_sync: { bundledAt: (bundledConfig as any).bundledAt, syncedAt: Date.now(), profileSynced: true } });
+          const result = await syncBundledConfig(true);
           const updatedProfile = await repository.getProfile();
           const updatedAnswers = await repository.listAnswers();
           sendResponse({
@@ -270,6 +263,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           break;
         }
 
+        case 'LOAD_REVIEW_PANEL': {
+          const tabId = _sender.tab?.id;
+          if (tabId === undefined) throw new Error('The application tab is unavailable.');
+          const target = _sender.documentId ? { tabId, documentIds: [_sender.documentId] } : { tabId, frameIds: [_sender.frameId ?? 0] };
+          await chrome.scripting.executeScript({ target, files: ['review-panel.js'] });
+          sendResponse({ success: true });
+          break;
+        }
         case 'INJECT_CONTENT_SCRIPT': {
           const tabId = message.tabId;
           if (chrome.scripting && tabId) {

@@ -1,3 +1,5 @@
+import { documentForRole } from './applicationDocuments';
+import { workEligibilityValue } from './workEligibility';
 import type { Profile, StoredAnswer, StoredAnswerCategory } from './models';
 import { parseLocationString } from './location';
 import { findStoredAnswerByKeywords } from './answerMatcher';
@@ -84,8 +86,8 @@ export const SENSITIVE_CANONICAL_FIELDS: ReadonlySet<CanonicalField> = new Set([
   'eeo_disability'
 ]);
 
-export function isFieldSensitive(field: CanonicalField): boolean {
-  return SENSITIVE_CANONICAL_FIELDS.has(field);
+export function isFieldSensitive(field: CanonicalField | undefined): boolean {
+  return !!field && SENSITIVE_CANONICAL_FIELDS.has(field);
 }
 
 /**
@@ -136,6 +138,8 @@ export function resolveDictionaryHint(
 export interface ResolveOptions {
   /** Which repeatable row (education/experience) the field belongs to. Defaults to 0. */
   rowIndex?: number;
+  question?: string;
+  jobCountry?: string;
 }
 
 const MONTHS: Record<string, number> = {
@@ -326,13 +330,9 @@ export function resolveCanonicalValue(
     case 'website_type':
       return contact.linkedin ? 'LinkedIn' : contact.github ? 'GitHub' : 'Portfolio';
 
-    case 'work_authorization': {
-      if (profile.workAuthorization.authorizedCountries.length === 0) return null;
-      return 'Yes';
-    }
-
+    case 'work_authorization':
     case 'requires_sponsorship':
-      return profile.workAuthorization.requiresSponsorship ? 'Yes' : 'No';
+      return workEligibilityValue(field, profile.workAuthorization, options.question || '', options.jobCountry);
 
     case 'relocation': {
       if (prefs?.willingToRelocate === 'yes') return 'Yes';
@@ -368,7 +368,7 @@ export function resolveCanonicalValue(
       return findStoredAnswerByKeywords(answers, ['disability', 'handicap'])?.answer || null;
 
     case 'resume':
-      return profile.resumes.find((r) => r.isDefault)?.fileName || profile.resumes[0]?.fileName || null;
+      return documentForRole(profile, undefined, 'resume')?.fileName || null;
 
     default: {
       const exhaustive: never = field;

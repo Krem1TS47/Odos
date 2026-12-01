@@ -45,21 +45,22 @@ export const YamlImportModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
         return;
       }
 
-      const result = parseFullYamlConfig(profileYaml || undefined, answersYaml || undefined);
+      const result = parseFullYamlConfig(profileYaml.trim() || undefined, answersYaml.trim() || undefined);
 
-      if (profileYaml.trim() && result.profile) {
-        await repository.saveProfile(result.profile);
-      }
-
-      for (const ans of result.answers) {
-        await repository.upsertAnswer(ans);
-      }
-
+      if (result.warnings.length) throw new Error(result.warnings.join(' '));
+      const missingFiles = await repository.importYamlConfig(profileYaml.trim() ? result.profile : undefined, result.answers);
+      const summary = [profileYaml.trim() ? 'Profile updated.' : '', `${result.answers.length} stored answers saved.`].filter(Boolean).join(' ');
       setStatus({
         type: 'success',
-        message: `Imported successfully! Profile updated and ${result.answers.length} stored answers saved.`
+        message: missingFiles.length
+          ? `${summary} Upload these files to make them available on this device: ${missingFiles.join(', ')}.`
+          : summary
       });
 
+      if (missingFiles.length) {
+        onSuccess();
+        return;
+      }
       setTimeout(() => {
         onSuccess();
         onClose();

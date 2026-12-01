@@ -151,6 +151,7 @@ export const AnswersEditor: React.FC<Props> = ({ answers, onUpdate }) => {
 
     await repository.upsertAnswer({
       id,
+      scope: answers.find(answer => answer.id === id)?.scope,
       questionPatterns: patterns,
       category: editCategory,
       answer: editAnswer.trim(),
@@ -432,6 +433,7 @@ export const AnswersEditor: React.FC<Props> = ({ answers, onUpdate }) => {
                     <Badge variant="outline" className="text-[10px] uppercase font-mono tracking-wider font-normal">
                       {ans.category}
                     </Badge>
+                    {ans.scope && <span className="text-xs text-muted-foreground">{ans.scope.kind === 'employer' ? `Employer · ${ans.scope.key}` : 'Application-specific'}</span>}
                     {ans.autoFill ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground">
                         <Sparkles className="h-3 w-3" /> AutoFill enabled

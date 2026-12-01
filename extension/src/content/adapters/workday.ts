@@ -1,4 +1,5 @@
 import { hasApplicationConfirmation } from './confirmation';
+import { inventoryWorkdayQuestions, MANUAL_NATIVE_INPUT } from './workdayQuestions';
 import { AtsAdapter, FormField } from './types';
 import { createNavigator } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';
@@ -38,6 +39,7 @@ export class WorkdayAdapter implements AtsAdapter {
       doc.querySelector('[data-automation-id="legalNameSection_firstName"]') !== null ||
       doc.querySelector('[data-automation-id="jobPostingHeader"]') !== null ||
       doc.querySelector('[data-automation-id="file-upload-input-ref"]') !== null ||
+      Boolean(doc.querySelector('[data-automation-id="form-page"]') && doc.querySelector('[data-automation-id="pageFooterNextButton"]')) ||
       doc.querySelector('[data-automation-id="bottom-navigation-next-button"]') !== null;
 
     return hasWorkdayAutomation;
@@ -110,9 +112,8 @@ export class WorkdayAdapter implements AtsAdapter {
 
   discoverFields(doc: Document): FormField[] {
     const form =
-      doc.querySelector('[data-automation-id="form-page"]') ||
-      doc.querySelector('main') ||
-      doc.querySelector('form') ||
+      Array.from(doc.querySelectorAll('[data-automation-id="form-page"]')).find(el => isElementVisible(el) && !el.closest('[inert]')) ||
+      Array.from(doc.querySelectorAll('main, form')).find(el => isElementVisible(el)) ||
       doc.body;
 
     if (!form) return [];
@@ -155,17 +156,19 @@ export class WorkdayAdapter implements AtsAdapter {
       if (normAutoId.includes('fieldofstudy') || normAutoId.includes('field-of-study') || normAutoId.includes('major')) return 'Field of Study';
       if (normAutoId.includes('gpa')) return 'GPA';
       if (normAutoId.includes('websitetype') || normAutoId.includes('website-type')) return 'Website Type';
-      if (autoId === 'file-upload-input-ref') return 'Resume / CV';
+      if (autoId === 'file-upload-input-ref') return 'Upload document';
       return autoId || name;
     };
 
-    const controls = collectControls(form, doc);
+    const controls = collectControls(form, doc, { includeElement: el => {
+      if (el.closest('[inert],:disabled,[aria-disabled="true"]') || el.matches('input[type="password"],' + MANUAL_NATIVE_INPUT)) return false;
+      // Workday's upload input may be visually hidden behind a visible upload button.
+      return isElementVisible(el.matches('input[type="file"]') ? el.closest('[data-automation-id^="formField-"]') || el.parentElement : el);
+    } });
     const seenDateGroups = new Set<Element>();
     const fields: FormField[] = [];
     for (const [index, control] of controls.entries()) {
       const el = control.element;
-      if (el.matches(':disabled, [aria-disabled="true"], input[type="password"]') || el.closest('[inert]') ||
-          (control.type !== 'file' && !isElementVisible(el))) continue;
       const wrapper = el.closest('[data-automation-id^="formField-"]');
       const autoId = autoIdFor(control.element);
       const field = describeControl(control, index, doc, {
@@ -185,10 +188,17 @@ export class WorkdayAdapter implements AtsAdapter {
         finalizeLabel: (label, c) => {
           const name = c.element.getAttribute('name') || autoId;
           const lower = label.toLowerCase();
+          if (c.type === 'file' && (!label || /^(?:upload|choose|attach) (?:a )?file$/i.test(label))) {
+            const section = c.element.closest('fieldset,section,[role="group"]');
+            const heading = ownText(section?.querySelector(':scope > legend,:scope > h2,:scope > h3,:scope > [role="heading"]'));
+            const sectionLabel = section?.getAttribute('aria-label') || heading;
+            if (sectionLabel && /r[eé]sum[eé]|\bCV\b|cover letter|transcript|portfolio|document/i.test(sectionLabel)) return sectionLabel;
+          }
           if (!label || lower === 'select one' || lower === 'select') return friendlyLabel(autoId, name);
           return label;
         },
-        isRequired: (c) => Boolean((wrapper || c.element.closest('label, [role="radiogroup"], fieldset'))?.querySelector('[data-automation-id="requiredStar"], [aria-required="true"]'))
+        isRequired: (c) => Boolean(wrapper?.matches('[aria-required="true"]') ||
+          (wrapper || c.element.closest('label, [role="radiogroup"], fieldset'))?.querySelector('[data-automation-id="requiredStar"], [aria-required="true"]'))
       });
       if (wrapper && el.matches('input[data-automation-id^="dateSection"]')) {
         if (seenDateGroups.has(wrapper)) continue;
@@ -210,7 +220,10 @@ export class WorkdayAdapter implements AtsAdapter {
       field.isCustomQuestion = !autoId.startsWith('legalNameSection_') && autoId !== 'email' && autoId !== 'phone-number';
       fields.push(field);
     }
-    return fields;
+    const manual = inventoryWorkdayQuestions(form, fields);
+    if (!manual.length) return fields;
+    return fields.concat(manual).sort((a, b) =>
+      a.element === b.element ? 0 : a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {

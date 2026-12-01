@@ -54,6 +54,15 @@ export class OdosDatabase extends Dexie {
         await applications.update(app.id, { submittedAt: submissionDate(app, audit?.appliedAt) });
       }
     });
+    this.version(4).upgrade(async tx => {
+      // Previous releases persisted false even when the applicant never selected No.
+      // This upgrade only runs against existing databases, before their first read.
+      const profiles = tx.table<ProfileRecord, string>('profile');
+      const stored = await profiles.get('current');
+      if (stored?.profile?.workAuthorization?.requiresSponsorship === false) {
+        await profiles.update('current', { 'profile.workAuthorization.requiresSponsorship': null });
+      }
+    });
   }
 }
 

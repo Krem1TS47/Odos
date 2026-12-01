@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Profile } from '../../core/models';
+import { documentRoleLabel } from '../../core/applicationDocuments';
+import { DocumentRole, DocumentRoleSchema, Profile } from '../../core/models';
 import { repository } from '../../core/storage/repository';
 import { Plus, Trash2, FileText, Check } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
+  const [uploadRole, setUploadRole] = useState<DocumentRole>('resume');
   const [formData, setFormData] = useState<Profile>(profile);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
@@ -54,7 +56,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
 
   const handleSave = async () => {
     try {
-      await repository.saveProfile(formData);
+      await repository.saveProfileDetails(formData);
       setSaveStatus('Profile saved successfully');
       setTimeout(() => setSaveStatus(null), 2500);
       onUpdate();
@@ -70,16 +72,17 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
       await repository.saveResume(file, {
         label: file.name.replace(/\.[^/.]+$/, ''),
         fileName: file.name,
-        fileType: file.type
+        fileType: file.type, role: uploadRole
       });
+      e.target.value = '';
       onUpdate();
     } catch (err: any) {
-      alert('Failed to upload resume: ' + err.message);
+      alert('Failed to upload document: ' + err.message);
     }
   };
 
   const handleDeleteResume = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this resume?')) return;
+    if (!confirm('Are you sure you want to delete this document?')) return;
     await repository.deleteResume(id);
     onUpdate();
   };
@@ -348,17 +351,18 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
               placeholder="e.g. United States, Canada"
             />
           </div>
-          <div className="flex items-center space-x-2 pt-1">
-            <input
-              type="checkbox"
+          <div className="space-y-1.5">
+            <Label htmlFor="sponsorship">Do you require current or future visa sponsorship?</Label>
+            <select
               id="sponsorship"
-              checked={formData.workAuthorization.requiresSponsorship}
-              onChange={(e) => handleWorkAuthChange('requiresSponsorship', e.target.checked)}
-              className="h-4 w-4 rounded border-input bg-background text-zinc-950 focus:ring-1 focus:ring-ring cursor-pointer"
-            />
-            <Label htmlFor="sponsorship" className="cursor-pointer font-normal">
-              I require current or future visa sponsorship
-            </Label>
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={formData.workAuthorization.requiresSponsorship == null ? '' : String(formData.workAuthorization.requiresSponsorship)}
+              onChange={e => handleWorkAuthChange('requiresSponsorship', e.target.value ? e.target.value === 'true' : null)}
+            >
+              <option value="">Review each application</option>
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
           </div>
         </CardContent>
       </Card>
@@ -367,9 +371,15 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
       <Card className="border-border bg-card shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between pb-4">
           <div>
-            <CardTitle className="text-base font-semibold">Resumes</CardTitle>
-            <CardDescription>PDF resumes stored in IndexedDB for autofill attachment.</CardDescription>
+            <CardTitle className="text-base font-semibold">Application documents</CardTitle>
+            <CardDescription>Save PDFs to choose from when applying.</CardDescription>
           </div>
+          <label className="text-xs">
+            Document type
+            <select value={uploadRole} onChange={e => setUploadRole(e.target.value as DocumentRole)} className="ml-2 rounded border bg-background p-1">
+              {DocumentRoleSchema.options.map(role => <option key={role} value={role}>{documentRoleLabel(role)}</option>)}
+            </select>
+          </label>
           <label className="cursor-pointer">
             <Button variant="outline" size="sm" asChild className="gap-1.5 cursor-pointer">
               <span>
@@ -381,7 +391,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
         </CardHeader>
         <CardContent>
           {profile.resumes.length === 0 ? (
-            <p className="text-xs text-muted-foreground italic">No resumes uploaded yet.</p>
+            <p className="text-xs text-muted-foreground italic">No documents uploaded yet.</p>
           ) : (
             <div className="divide-y divide-border/60">
               {profile.resumes.map((r) => (
@@ -398,12 +408,12 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                         )}
                       </div>
                       <span className="text-[11px] text-muted-foreground font-mono">
-                        {r.fileName} • {(r.fileSize / 1024).toFixed(1)} KB
+                        {documentRoleLabel(r.role ?? 'resume')} • {r.fileName} • {(r.fileSize / 1024).toFixed(1)} KB
                       </span>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {!r.isDefault && (
+                    {(r.role ?? 'resume') === 'resume' && !r.isDefault && (
                       <Button
                         variant="ghost"
                         size="sm"

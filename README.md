@@ -125,11 +125,8 @@ The review panel's subtitle also shows `build <id>`. If it shows a different id 
 
 1. Open the **application form itself** (the page with the inputs), not the job description.
 2. Click the Odos toolbar icon, then **Run Odos**, or press **Alt+Shift+O**.
-3. Odos waits for the page to finish rendering, adds education/experience rows if the form has "+ Add" buttons, fills, then scans once more for questions that appeared because of earlier answers.
-4. The review panel opens at the bottom right:
-   - **Filled**: Odos set the value and the page shows it.
-   - **to check**: Odos picked an option but the widget did not confirm it. Look at the field.
-   - **Needs Review**: Odos left it blank, often with "closest: …" as a hint. Answer inline with **Fill** or **Fill & remember**.
+3. Odos scans the active step, preserves existing answers, fills known fields and checks for questions revealed by those answers.
+4. The review panel opens at the bottom right. **Ready** includes confirmed answers and values already on the form. **Needs Review** lists unanswered questions and values the form failed to retain. Select a question to find it on the form. On supported controls, **Fill** enters an answer and **Fill & remember** also saves it for the application, employer or all applications.
 5. Review the whole form and submit it yourself. Then click **Mark Submitted** (Odos also detects most confirmation pages on its own).
 
 When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
@@ -142,6 +139,8 @@ On step-by-step applications (Workday, and wizards on other sites), Odos fills a
 |---|---|
 | Reached the review page | Check everything and submit yourself. Odos never clicks Submit |
 | Required fields need your answer | Answer them, then press **Continue** in the panel |
+| Workday changed an answer after filling | Compare the intended and displayed values. Correct the field, or select **Use the current answer** to accept the displayed value |
+| Workday uses an unfamiliar control | Answer on the employer’s form. If the widget hides its value from Odos, the panel asks you to confirm that specific question |
 | The page shows errors, or did not change after Next | Fix the errors, then **Continue** |
 | The Next button submits the page to the server | Click Next yourself. Odos fills the next page automatically when it loads |
 | Page limit reached | **Continue** to keep going |
@@ -149,6 +148,8 @@ On step-by-step applications (Workday, and wizards on other sites), Odos fills a
 Greenhouse, Lever and Ashby applications are a single page, so Odos stops after filling. Turn automatic page advance off, or change the page limit, in **Dashboard → Settings → Multi-page applications**. Closing the panel stops a run.
 
 Embedded forms (a company careers page with a Greenhouse or Lever form inside an iframe) are handled: only the frame that holds the form is filled.
+
+On Workday, choose the résumé or cover letter for this application in the panel, then attach that file through Workday’s upload control. Essay drafts appear for editing when Odos has relevant saved material. On unsupported forms, **Copy from profile** in the popup lets you copy an individual saved detail.
 
 On a careers site outside the built-in list, the first **Run Odos** click injects Odos into the tab and runs it. Pages Chrome protects (`chrome://`, the Web Store) cannot be filled.
 
