@@ -24,7 +24,8 @@ describe('Review panel learning loop (R1 status rows, R7 answer-in-panel, save-o
     panel.render();
     const shadow = (panel as any).shadow as ShadowRoot;
 
-    expect(shadow.querySelector('.field-meta')?.textContent).toContain('closest: LinkedIn');
+    shadow.querySelector<HTMLElement>('.answer-editor summary')!.click();
+    expect(shadow.querySelector('.field-meta')?.textContent).toContain('Closest match: LinkedIn');
     const control = shadow.querySelector('.inline-answer select') as HTMLSelectElement;
     expect(control).not.toBeNull();
     expect(Array.from(control.options).map((o) => o.value)).toEqual(['LinkedIn', 'Indeed']);
@@ -55,15 +56,15 @@ describe('Review panel learning loop (R1 status rows, R7 answer-in-panel, save-o
     panel.destroy();
   });
 
-  it('shows unverified fills as "Check" rows inside the filled list', () => {
+  it('keeps unverified fills visible in review and out of the verified count', () => {
     const field: FormField = { id: 'c', name: 'c', label: 'Country', type: 'combobox', element: text, required: true, status: 'unverified', matchedValue: 'United States', options: ['Canada', 'United States'] };
     const panel = new ReviewPanelController({ job: { company: 'Acme' }, filledFields: [field], emptyFields: [], onConfirmSubmitted: vi.fn(), onFillField: vi.fn() });
     panel.render();
     const shadow = (panel as any).shadow as ShadowRoot;
-    expect(shadow.querySelector('.check-badge')?.textContent).toContain('United States');
-    expect(shadow.querySelector('.stat-label')?.parentElement?.textContent).toContain('1');
-    expect(shadow.querySelector('#tab-review .stat-num')?.textContent).toBe('1');
-    expect(shadow.querySelector('#tab-filled .stat-num')?.textContent).toBe('0');
+    expect(shadow.querySelector('.review-list .answer-comparison')?.textContent).toContain('United States');
+    expect(shadow.querySelector('#review-heading')?.textContent).toBe('1 question needs review');
+    expect(shadow.querySelector('.review-count')?.textContent).toBe('0 of 1 answer verified');
+    expect(shadow.querySelector('#verified-answers')).toBeNull();
     panel.destroy();
   });
 
@@ -74,15 +75,24 @@ describe('Review panel learning loop (R1 status rows, R7 answer-in-panel, save-o
     ];
     const onSaveAnswers = vi.fn(async (_edits: ManualEdit[]) => {});
     const onConfirmSubmitted = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    const panel = new ReviewPanelController({ job: { company: 'Acme' }, filledFields: [], emptyFields: [], onConfirmSubmitted, getManualEdits: () => edits, onSaveAnswers });
+    const onViewApplication = vi.fn().mockRejectedValueOnce(new Error('Tab unavailable')).mockResolvedValue(undefined);
+    const panel = new ReviewPanelController({ job: { company: 'Acme' }, filledFields: [], emptyFields: [], onConfirmSubmitted, onViewApplication, getManualEdits: () => edits, onSaveAnswers });
     panel.render();
     const shadow = (panel as any).shadow as ShadowRoot;
     (shadow.getElementById('btn-mark-submitted') as HTMLButtonElement).click();
     await Promise.resolve();
     expect(shadow.querySelector('#save-offer')).toBeNull();
+    expect(shadow.querySelector('#btn-view-application')).toBeNull();
     (shadow.getElementById('btn-mark-submitted') as HTMLButtonElement).click();
     await Promise.resolve();
     expect(onConfirmSubmitted).toHaveBeenCalledTimes(2);
+    const view = shadow.querySelector<HTMLButtonElement>('#btn-view-application')!;
+    view.click();
+    await vi.waitFor(() => expect(shadow.querySelector('#receipt-status')?.textContent).toContain('Try again'));
+    view.click();
+    await vi.waitFor(() => expect(view.disabled).toBe(false));
+    expect(shadow.querySelector('#receipt-status')?.textContent).toBe('');
+    expect(onViewApplication).toHaveBeenCalledTimes(2);
     const boxes = shadow.querySelectorAll<HTMLInputElement>('#save-offer input[type=checkbox]');
     expect(boxes.length).toBe(2);
     boxes[1].checked = false;

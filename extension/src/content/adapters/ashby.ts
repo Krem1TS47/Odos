@@ -1,3 +1,4 @@
+import { postingHeadings } from '../../detect/postingHeadings';
 import { hasApplicationConfirmation } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
@@ -66,17 +67,7 @@ export class AshbyAdapter implements AtsAdapter {
   }
 
   extractJob(doc: Document, url: URL): Partial<Job> {
-    // 1. Company
-    let company = '';
-    const companyEl = doc.querySelector(
-      'header img[alt], [data-qa="company-name"], a[href^="/"] h2'
-    );
-    if (companyEl instanceof HTMLImageElement && companyEl.alt) {
-      company = companyEl.alt.replace(/ logo$/i, '').trim();
-    } else if (companyEl?.textContent) {
-      company = companyEl.textContent.trim();
-    }
-
+    let { title, company } = postingHeadings(doc, this.id);
     if (!company) {
       // Ashby URLs: /<company>/<uuid> or /<company>/<uuid>/application
       const pathParts = url.pathname.split('/').filter(Boolean);
@@ -86,12 +77,7 @@ export class AshbyAdapter implements AtsAdapter {
       }
     }
 
-    // 2. Title
-    let title = '';
-    const titleEl = doc.querySelector('h1, header h1, [data-qa="job-title"]');
-    if (titleEl?.textContent) {
-      title = titleEl.textContent.trim();
-    } else {
+    if (!title) {
       const rawTitle = doc.title || '';
       const match = rawTitle.match(/^(.*?)\s+(?:at|@|-|–|—)\s+(.*?)$/i);
       if (match) {

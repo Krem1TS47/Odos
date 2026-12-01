@@ -3,7 +3,6 @@ import { StoredAnswer, StoredAnswerCategory } from '../../core/models';
 import { repository } from '../../core/storage/repository';
 import { Plus, Trash2, Sparkles, Pencil, Check, X, ListFilter, CheckCircle2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { Badge } from '../../components/ui/badge';
 import { Textarea } from '../../components/ui/textarea';
 import { Label } from '../../components/ui/label';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card';
@@ -166,20 +165,12 @@ export const AnswersEditor: React.FC<Props> = ({ answers, onUpdate }) => {
     <div className="space-y-5">
       {/* Header & Controls */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {['all', 'eligibility', 'demographic', 'motivation', 'logistics', 'other'].map((cat) => (
-            <Button
-              key={cat}
-              type="button"
-              variant={selectedCategory === cat ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setSelectedCategory(cat)}
-              className="capitalize text-xs font-normal"
-            >
-              {cat}
-            </Button>
+        <select className="answer-category" aria-label="Filter saved answers by category" value={selectedCategory} onChange={e => setSelectedCategory(e.target.value)}>
+          <option value="all">All categories</option>
+          {['eligibility', 'demographic', 'motivation', 'logistics', 'other'].map(category => (
+            <option key={category} value={category}>{category.charAt(0).toUpperCase() + category.slice(1)}</option>
           ))}
-        </div>
+        </select>
 
         <Button
           size="sm"
@@ -332,7 +323,7 @@ export const AnswersEditor: React.FC<Props> = ({ answers, onUpdate }) => {
           <p className="text-xs text-muted-foreground italic">No stored answers found for this category.</p>
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="answer-list">
           {filteredAnswers.map((ans) => {
             const isEditing = editingId === ans.id;
 
@@ -424,64 +415,25 @@ export const AnswersEditor: React.FC<Props> = ({ answers, onUpdate }) => {
             }
 
             return (
-              <div
-                key={ans.id}
-                className="rounded-xl border border-border bg-card p-4 shadow-sm hover:border-zinc-400/60 transition-colors flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
-              >
-                <div className="space-y-1.5 flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-[10px] uppercase font-mono tracking-wider font-normal">
-                      {ans.category}
-                    </Badge>
-                    {ans.scope && <span className="text-xs text-muted-foreground">{ans.scope.kind === 'employer' ? `Employer · ${ans.scope.key}` : 'Application-specific'}</span>}
-                    {ans.autoFill ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground">
-                        <Sparkles className="h-3 w-3" /> AutoFill enabled
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground">
-                        Review before fill
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="text-xs text-muted-foreground font-mono truncate">
-                    {ans.questionPatterns.join(' • ')}
-                  </div>
-
-                  <div className="text-xs text-foreground bg-muted/40 p-2.5 rounded-md border border-border font-mono whitespace-pre-wrap leading-relaxed">
-                    {ans.answer || <span className="text-muted-foreground italic font-normal">No answer set</span>}
-                  </div>
+              <article key={ans.id} className="answer-record">
+                <div className="min-w-0">
+                  <h2>{ans.questionPatterns[0]}</h2>
+                  <p>{ans.answer || 'No answer set'}</p>
+                  <small>{ans.scope ? (ans.scope.kind === 'employer' ? ans.scope.key : 'This application') : 'All employers'}</small>
+                  {ans.questionPatterns.length > 1 && <details className="answer-patterns">
+                    <summary>Other question wordings</summary>
+                    <ul>{ans.questionPatterns.slice(1).map((pattern, index) => <li key={index}>{pattern}</li>)}</ul>
+                  </details>}
                 </div>
-
-                <div className="flex items-center gap-1.5 self-end md:self-center">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => startEdit(ans)}
-                    title="Edit question & answer"
-                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleToggleAutoFill(ans)}
-                    className="h-8 text-xs font-normal"
-                  >
-                    {ans.autoFill ? 'Disable Auto' : 'Enable Auto'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleDelete(ans.id)}
-                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                <div className="answer-actions">
+                  <select aria-label={'How to use the answer for ' + ans.questionPatterns[0]} className="answer-mode"
+                    value={ans.autoFill ? 'auto' : 'review'} onChange={() => handleToggleAutoFill(ans)}>
+                    <option value="review">Review first</option><option value="auto">Autofill</option>
+                  </select>
+                  <Button variant="ghost" size="icon" onClick={() => startEdit(ans)} aria-label={'Edit ' + ans.questionPatterns[0]}><Pencil size={15} /></Button>
+                  <Button variant="ghost" size="icon" onClick={() => handleDelete(ans.id)} aria-label={'Delete ' + ans.questionPatterns[0]}><Trash2 size={15} /></Button>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>

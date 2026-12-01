@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { startFromToolbar, verifySubmittedLinks } from './extension-surfaces.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const contact = { firstName: 'Ada', lastName: 'Example', fullName: 'Ada Example', email: 'ada@example.test' };
@@ -69,6 +70,25 @@ async function panelAction(cdp, action = 'read') {
     const { result } = await cdp.send('Runtime.callFunctionOn', {
       objectId: object.objectId, arguments: [{ value: action }], returnByValue: true,
       functionDeclaration: `function(action) {
+        if (action === 'go-to-unknown') {
+          const row = Array.from(this.querySelectorAll('.review-list .field-item')).find(item =>
+            item.querySelector('.field-title')?.textContent.includes('Which workshop would you lead'));
+          const jump = row?.querySelector('[data-go]');
+          if (!jump || !jump.getClientRects().length) return false;
+          jump.click();
+          return true;
+        }
+        if (action === 'minimize') {
+          const button = this.getElementById('btn-toggle-expand');
+          if (button?.getAttribute('aria-expanded') === 'true') button.click();
+          return button?.getAttribute('aria-expanded') === 'false';
+        }
+        if (action === 'open-record' || action === 'close-receipt') {
+          const button = this.getElementById(action === 'open-record' ? 'btn-view-application' : 'btn-submitted-close');
+          if (!button || button.disabled) return false;
+          button.click();
+          return true;
+        }
         if (action === 'recheck') {
           const button = this.querySelector('#btn-continue');
           if (button && !button.disabled) { button.click(); return true; }
@@ -116,7 +136,13 @@ async function installEmployer(page, provider) {
     });
     const state = window.employer = { saves: [], writtenEmails: [], unrelatedSubmits: 0, read };
     const submit = get('submit');
-    const capture = event => { event.preventDefault(); state.saves.push(read()); };
+    const capture = event => {
+      event.preventDefault();
+      state.saves.push(read());
+      const receipt = document.createElement('h2');
+      receipt.textContent = 'Your application has been received';
+      document.body.appendChild(receipt);
+    };
     if (submit.form) {
       // Test the extension's barrier even when browser constraint validation is disabled.
       submit.form.noValidate = true;
@@ -190,21 +216,30 @@ async function runProvider(context, worker, provider) {
   const cdp = await context.newCDPSession(page);
   const saved = () => page.evaluate(() => window.employer.saves);
   const editedName = 'Applicant edited name';
+  const browserErrors = [];
+  page.on('pageerror', error => browserErrors.push(error.message));
+  page.on('console', msg => { if (msg.type() === 'error') browserErrors.push(msg.text()); });
   try {
     await page.goto(provider.url);
     await insertQuestion(page, 'existing', 'Which planning tool do you prefer?', existingAnswer);
     await insertQuestion(page, 'startDate', 'Earliest start date', '', 'date');
     await installEmployer(page, provider);
-    const response = await worker.evaluate(async url => {
-      const [tab] = await chrome.tabs.query({ url });
-      return chrome.tabs.sendMessage(tab.id, { type: 'RUN_ODOS' });
-    }, provider.url);
-    assert.equal(response?.success, true, JSON.stringify(response));
+    if (provider.id === 'greenhouse') {
+      await startFromToolbar(context, worker, page);
+    } else {
+      const response = await worker.evaluate(async url => {
+        const [tab] = await chrome.tabs.query({ url });
+        return chrome.tabs.sendMessage(tab.id, { type: 'RUN_ODOS' });
+      }, provider.url);
+      assert.equal(response?.success, true, JSON.stringify(response));
+    }
 
     const panel = await waitPanel(cdp, /form changed this answer/i);
     assert.match(panel, /Which workshop would you lead/i);
     assert.match(panel, /Confirm equipment training/i);
     assert.ok(panel.includes(restoredEmail) && panel.includes(contact.email), 'panel must show actual and expected email');
+    assert.ok(await panelAction(cdp, 'go-to-unknown'), 'the unfamiliar question should offer a visible jump to its field');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.test), 'unknown');
     assert.equal(await control(page, 'name').inputValue(), provider.name);
     assert.equal(await control(page, 'email').inputValue(), restoredEmail);
     assert.equal(await control(page, 'existing').inputValue(), existingAnswer);
@@ -216,8 +251,10 @@ async function runProvider(context, worker, provider) {
     await control(page, 'unrelated-submit').click();
     assert.equal(await page.evaluate(() => window.employer.unrelatedSubmits), 1);
 
+    assert.ok(await panelAction(cdp, 'minimize'));
     await control(page, 'submit').click();
     assert.deepEqual(await saved(), [], 'unanswered requirements must block submission');
+    await waitPanel(cdp, /Which workshop would you lead/i);
     await control(page, 'name').fill(editedName);
     await control(page, 'unknown').fill(workshop);
     await control(page, 'consent').click();
@@ -264,7 +301,48 @@ async function runProvider(context, worker, provider) {
       name: editedName, email: editedEmail, workshop, training: 'true', extra: provider.committed, existing: existingAnswer,
       startDate, late: lateAnswer
     }], `${provider.id}: the corrected application did not reach the employer. ${await panelAction(cdp)}`);
+    if (provider.id === 'greenhouse') {
+      await waitPanel(cdp, /Application recorded/i);
+      const applicationId = await worker.evaluate(async url => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('OdosDB');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const read = (name) => new Promise((resolve, reject) => {
+          const request = db.transaction(name).objectStore(name).getAll();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          const [jobs, applications] = await Promise.all([read('jobs'), read('applications')]);
+          const job = jobs.find(job => job.url === url);
+          return applications.find(app => app.jobId === job?.id && app.status === 'submitted')?.id;
+        } finally { db.close(); }
+      }, provider.url);
+      assert.ok(applicationId, 'a receipt must correspond to a saved submitted application');
+      const checkTarget = async activate => {
+        const opened = context.waitForEvent('page');
+        await activate();
+        const dashboard = await opened;
+        try {
+          await dashboard.waitForURL('**/dashboard.html?**');
+          assert.equal(new URL(dashboard.url()).searchParams.get('applicationId'), applicationId);
+          const row = dashboard.locator('[data-application-id="' + applicationId + '"]');
+          await row.locator('button[aria-expanded="true"]').first().waitFor();
+        } finally { await dashboard.close(); }
+      };
+      await checkTarget(() => panelAction(cdp, 'open-record'));
+      await panelAction(cdp, 'close-receipt');
+      const marker = page.locator('#odos-submitted-marker');
+      await marker.waitFor();
+      await checkTarget(() => marker.getByRole('button', { name: 'View application' }).click());
+      await verifySubmittedLinks(context, worker, page, applicationId);
+    }
     console.log(`PASS ${provider.id}: the applicant submitted one correct fixture payload after review.`);
+  } catch (error) {
+    if (browserErrors.length) console.error(provider.id, browserErrors);
+    throw error;
   } finally {
     await page.close();
   }
@@ -284,6 +362,7 @@ try {
       '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND']
   });
   await browser.route('**/*', route => {
+    if (route.request().url().startsWith('chrome-extension://')) return route.continue();
     const html = fixtures.get(route.request().url());
     return html && route.request().method() === 'GET' && route.request().isNavigationRequest() ?
       route.fulfill({ contentType: 'text/html', body: html }) : route.abort();

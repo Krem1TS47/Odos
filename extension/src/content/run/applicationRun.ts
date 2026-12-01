@@ -42,6 +42,7 @@ import {
   setApplicationDocument,
   logPrefilledApplication,
   logSubmission,
+  openSubmittedApplication,
   PageData,
   ResumeFile,
   RunContinuation,
@@ -376,7 +377,7 @@ export class ApplicationRun {
     if (state !== this.displayedReview || (submitting && decision.reason !== 'single_page')) {
       this.lastStop = decision;
       this.displayedReview = state;
-      this.panel?.refreshReview(page.fill.filledFields, page.fill.emptyFields, this.pageStatus(page, decision));
+      this.panel?.refreshReview(page.fill.filledFields, page.fill.emptyFields, this.pageStatus(page, decision), submitting && decision.reason !== 'single_page');
       this.listenForAnswers(page);
     }
     return decision.reason === 'single_page';
@@ -419,6 +420,7 @@ export class ApplicationRun {
       pageStatus: status,
       onContinue: status.canContinue ? () => void this.resume() : undefined,
       onConfirmSubmitted: () => this.markSubmitted(false),
+      onViewApplication: () => openSubmittedApplication(this.application.id),
       onUndoPrefill: () => this.undoCurrentPage(),
       documents: this.data.profile.resumes,
       onChooseDocument: (field, id) => this.chooseDocument(field, id),
@@ -467,6 +469,7 @@ export class ApplicationRun {
       pageNumber: page.index,
       title: page.title,
       message: decision.message,
+      readyToSubmit: decision.reason === 'single_page' || decision.reason === 'review_page',
       recheck: !this.adapter.navigation.multiPage,
       canContinue: !this.adapter.navigation.multiPage || ['needs_input', 'review_fields', 'validation_errors', 'did_not_advance', 'page_limit'].includes(decision.reason || ''),
       working: false
@@ -628,7 +631,7 @@ export class ApplicationRun {
     if (!saved) {
       this.panel?.setStatus({
         pageNumber: this.currentPage?.index || 1, title: this.currentPage?.title || '',
-        message: 'Odos could not save this submission. Click Mark Submitted to retry, or update its status in the dashboard.'
+        message: 'Odos could not save this submission. Select “Already submitted? Record it” to retry, or update the status in your dashboard.'
       });
       return false;
     }

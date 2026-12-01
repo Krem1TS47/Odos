@@ -28,7 +28,8 @@ describe('Run diagnostics', () => {
     const panel = new ReviewPanelController({ job: { company: 'Acme' }, filledFields: [], emptyFields: [], onConfirmSubmitted: vi.fn(), getDiagnostics: () => '{"ok":true}', buildId: '20261027-0130' });
     panel.render();
     const shadow = (panel as any).shadow as ShadowRoot;
-    expect(shadow.querySelector('.odos-subtitle')?.textContent).toContain('build 20261027-0130');
+    shadow.querySelector<HTMLElement>('#review-tools summary')!.click();
+    expect(shadow.querySelector('#review-tools .tool-meta')?.textContent).toContain('build 20261027-0130');
     const btn = shadow.getElementById('btn-copy-diagnostics') as HTMLButtonElement;
     expect(btn).not.toBeNull();
     btn.click();

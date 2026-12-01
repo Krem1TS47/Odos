@@ -20,6 +20,8 @@ export interface PageStatus {
   /** Show "Continue" (resume after the user fixed this page). */
   canContinue?: boolean;
   recheck?: boolean;
+  /** The navigation check accepted this page for final applicant review. */
+  readyToSubmit?: boolean;
   /** Advancing right now. */
   working?: boolean;
 }
@@ -36,6 +38,8 @@ export interface ReviewPanelOptions {
   initialSnapshot?: Record<string, string>;
   isDuplicate?: boolean;
   onConfirmSubmitted: () => boolean | void | Promise<boolean | void>;
+  /** Open the specific application in the dashboard once its submission is saved. */
+  onViewApplication?: () => void | Promise<void>;
   onUndoPrefill?: () => void | Promise<void>;
   /** Fills a field from the panel (same filler as autofill); `remember` stores the answer. */
   answerContext?: AnswerContext;
@@ -48,7 +52,7 @@ export interface ReviewPanelOptions {
   onSaveAnswers?: (edits: ManualEdit[]) => Promise<void>;
   /** Returns the run diagnostics as text for the "Copy diagnostics" action. */
   getDiagnostics?: () => string;
-  /** Build identifier shown in the header so a stale extension load is obvious. */
+  /** Build identifier available under Review tools. */
   buildId?: string;
   /** Multi-page run status. */
   pageStatus?: PageStatus;
@@ -72,7 +76,9 @@ export class ReviewPanelController {
   private shadow: ShadowRoot | null = null;
   private options: ReviewPanelOptions;
   private isExpanded: boolean = true;
-  private activeTab: 'all' | 'needs_review' | 'filled' = 'all';
+  private receiptVisible = false;
+  private readonly fieldKeys = new WeakMap<FormField, number>();
+  private nextFieldKey = 0;
   private searchQuery: string = '';
   private proposals: Array<{ field: FormField; value: string; state: 'pending' | 'saved' | 'dismissed' }> = [];
 
@@ -83,7 +89,13 @@ export class ReviewPanelController {
   }
 
   constructor(options: ReviewPanelOptions) {
-    this.options = { ...options, detection: options.detection ?? detectAts(window.location.href, document) };
+    this.options = {
+      ...options,
+      emptyFields: options.failedFields?.length
+        ? [...new Set([...options.emptyFields, ...options.failedFields])].filter(field => !options.filledFields.includes(field))
+        : options.emptyFields,
+      detection: options.detection ?? detectAts(window.location.href, document)
+    };
   }
 
   render(): void {
@@ -93,16 +105,6 @@ export class ReviewPanelController {
 
     this.host = document.createElement('div');
     this.host.id = 'odos-review-panel-host';
-    this.host.style.position = 'fixed';
-    this.host.style.bottom = '20px';
-    this.host.style.right = '20px';
-    this.host.style.zIndex = '2147483647';
-    this.host.style.pointerEvents = 'none';
-    this.host.style.maxHeight = 'calc(100vh - 40px)';
-    this.host.style.display = 'flex';
-    this.host.style.flexDirection = 'column';
-    this.host.style.justifyContent = 'flex-end';
-
     // Closed Shadow DOM isolation to prevent host page CSS interference
     this.shadow = this.host.attachShadow({ mode: 'closed' });
 
@@ -110,410 +112,307 @@ export class ReviewPanelController {
     document.body.appendChild(this.host);
   }
 
-  /** A site rerender can reveal another question while the applicant is composing an
-   * answer in the panel. Keep unfinished text and selection attached to its question. */
-  refreshReview(filled: FormField[], empty: FormField[], status: PageStatus): void {
-    const rows = () => Array.from(this.shadow?.querySelectorAll<HTMLElement>('.inline-answer') || []).map(box => ({
-      field: (box.dataset.type === 'filled' ? this.options.filledFields : this.options.emptyFields)[Number(box.dataset.index)],
-      controls: Array.from(box.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,textarea,select'))
-    }));
-    const drafts = new Map(rows().map(({ field, controls }) => [field, controls.map(control => ({
-      value: control.value,
-      selected: control instanceof HTMLSelectElement ? Array.from(control.selectedOptions, o => o.value) : undefined,
-      focused: control === this.shadow?.activeElement,
-      start: control instanceof HTMLTextAreaElement || control instanceof HTMLInputElement ? control.selectionStart : null,
-      end: control instanceof HTMLTextAreaElement || control instanceof HTMLInputElement ? control.selectionEnd : null
-    }))]));
+  refreshReview(filled: FormField[], empty: FormField[], status: PageStatus, showIssues = false): void {
+    if (showIssues) {
+      this.isExpanded = true;
+      this.searchQuery = '';
+    }
     this.options.filledFields = filled;
     this.options.emptyFields = empty;
     this.options.pageStatus = status;
     this.updateUI();
-    for (const { field, controls } of rows()) controls.forEach((control, index) => {
-      const draft = drafts.get(field)?.[index];
-      if (!draft) return;
-      if (control instanceof HTMLSelectElement && draft.selected) {
-        for (const option of control.options) option.selected = draft.selected.includes(option.value);
-      } else control.value = draft.value;
-      if (draft.focused) {
-        control.focus({ preventScroll: true });
-        if (draft.start !== null && draft.end !== null && !(control instanceof HTMLSelectElement)) control.setSelectionRange(draft.start, draft.end);
+    if (showIssues && this.shadow) {
+      const body = this.shadow.querySelector('.odos-body');
+      if (body) body.scrollTop = 0;
+      this.shadow.getElementById('review-heading')?.focus({ preventScroll: true });
+    }
+  }
+
+  private fieldKey(field: FormField): number {
+    if (!this.fieldKeys.has(field)) this.fieldKeys.set(field, ++this.nextFieldKey);
+    return this.fieldKeys.get(field)!;
+  }
+
+  /** Employer updates can arrive while someone types in the panel. Keep drafts,
+   * disclosure state and focus associated with the same question across a repaint. */
+  private rememberView(): () => void {
+    const shadow = this.shadow!;
+    const controls = () => Array.from(shadow.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      '.inline-answer input,.inline-answer select,.inline-answer textarea'
+    ));
+    const key = (el: HTMLElement) => el.id || [
+      el.closest<HTMLElement>('[data-field-key]')?.dataset.fieldKey || el.closest('details')?.id, el.tagName,
+      el.getAttribute('data-document'), el.getAttribute('data-action'), el.hasAttribute('data-answer-scope'), el.hasAttribute('data-accept'), el.hasAttribute('data-go')
+    ].join('/');
+    const drafts = new Map(controls().map(input => [key(input), {
+      value: input.value,
+      selected: input instanceof HTMLSelectElement && input.multiple ? Array.from(input.selectedOptions, o => o.value) : undefined,
+      start: input instanceof HTMLSelectElement ? null : input.selectionStart,
+      end: input instanceof HTMLSelectElement ? null : input.selectionEnd
+    }]));
+    const opened = new Set(Array.from(shadow.querySelectorAll('details[open]'), el => el.id));
+    const active = shadow.activeElement instanceof HTMLElement ? key(shadow.activeElement) : null;
+    const scroll = shadow.querySelector('.odos-body')?.scrollTop || 0;
+    return () => {
+      for (const id of opened) {
+        const details = shadow.getElementById(id);
+        if (details instanceof HTMLDetailsElement) details.open = true;
       }
-    });
+      for (const input of controls()) {
+        const draft = drafts.get(key(input));
+        if (!draft) continue;
+        if (input instanceof HTMLSelectElement && draft.selected) {
+          for (const option of input.options) option.selected = draft.selected.includes(option.value);
+        } else input.value = draft.value;
+        if (active === key(input) && draft.start !== null && draft.end !== null && !(input instanceof HTMLSelectElement)) {
+          input.setSelectionRange(draft.start, draft.end);
+        }
+      }
+      if (active) {
+        const target = Array.from(shadow.querySelectorAll<HTMLElement>('button,summary,input,select,textarea,[tabindex]')).find(el => key(el) === active);
+        (target || shadow.getElementById('review-heading'))?.focus({ preventScroll: true });
+      }
+      const body = shadow.querySelector('.odos-body');
+      if (body) body.scrollTop = scroll;
+    };
   }
 
   private updateUI(): void {
-    if (!this.shadow) return;
-
-    const {
-      job,
-      atsName,
-      detection,
-      filledFields,
-      emptyFields,
-      failedFields = [],
-      captcha,
-      isDuplicate
-    } = this.options;
-
-    const totalFields = filledFields.length + emptyFields.length + failedFields.length;
-    const unverifiedCount = filledFields.filter((f) => f.status === 'unverified').length;
-    const ready = filledFields.length - unverifiedCount;
-    const atsLabel = atsName || (detection?.ats ? detection.ats.toUpperCase() : 'ATS');
-    const confidenceText = detection ? `${Math.round(detection.confidence * 100)}% match` : '';
-    const companyName = escapeHtml(job.company || 'Job Application');
-
-    // Filter fields according to tab
-    const showEmpty = this.activeTab === 'all' || this.activeTab === 'needs_review';
-    const showFilled = this.activeTab === 'all' || this.activeTab === 'filled';
-
-    const hasAnyFieldsToShow = (showEmpty && (emptyFields.length > 0 || unverifiedCount > 0)) || (showFilled && filledFields.length > 0);
-
+    if (!this.shadow || this.receiptVisible) return;
+    const restore = this.rememberView();
+    const { job, atsName, detection, filledFields, emptyFields, captcha, pageStatus } = this.options;
+    const verified = filledFields.filter(field => field.status !== 'unverified');
+    const total = filledFields.length + emptyFields.length;
+    const reviewCount = total - verified.length;
+    const heading = pageStatus?.working ? 'Checking this page' : pageStatus?.readyToSubmit ? 'Ready to submit' :
+      reviewCount ? `${reviewCount} ${reviewCount === 1 ? 'question needs' : 'questions need'} review` : 'Review your application';
+    const verifiedOnly = verified.every(f => !f.confirmedOnForm && f.statusReason !== 'left_blank');
+    const countedAs = verifiedOnly ? 'verified' : 'reviewed';
+    const count = `${verified.length} of ${total} ${total === 1 ? 'answer' : 'answers'} ${countedAs}`;
+    const documents = this.renderDocumentChoices();
+    const recordAction = '<button type="button" id="btn-mark-submitted" class="text-btn record-btn">Already submitted? Record it</button>';
+    const step = pageStatus && !pageStatus.recheck ? `Page ${pageStatus.pageNumber}${pageStatus.title ? ' · ' + pageStatus.title : ''}` : 'Application review';
+    const context = [job.title, job.company, atsName || detection?.ats].filter(Boolean).map(escapeHtml).join(' · ');
+    const mismatchRows = filledFields.map((f, i) => f.status === 'unverified' ? this.renderReviewRow(f, i, 'filled') : '').join('');
+    const unanswered = emptyFields.map((f, i) => ({f, i})).sort((a, b) => Number(b.f.required) - Number(a.f.required));
+    const verifiedRows = filledFields.map((f, i) => {
+      if (f.status === 'unverified') return '';
+      const label = escapeHtml(f.label || f.name || 'Application question');
+      const value = f.confirmedOnForm ? 'Confirmed on the form' : f.statusReason === 'left_blank' ? 'Left blank by you' :
+        (f.matchedValue || readFieldValue(f) || 'Filled');
+      return `<li class="field-item verified-row" data-type="filled" data-index="${i}" data-field-key="${this.fieldKey(f)}">
+        <button type="button" data-go aria-label="Go to question: ${label}"><span class="field-title">${label}</span>
+        <span class="verified-value">${escapeHtml(value)}</span></button></li>`;
+    }).join('');
     this.shadow.innerHTML = `
       <style>${PANEL_CSS}</style>
-
-      ${
-        !this.isExpanded
-          ? `
-        <div class="odos-panel odos-panel-collapsed">
-          <div class="odos-header" id="panel-header-btn">
-            <div class="odos-header-left">
-              <span class="odos-brand-pill">ODOS</span>
-              <span class="odos-collapsed-title" title="${companyName}">${companyName}</span>
-              <span class="odos-collapsed-stat">${ready}/${totalFields} ready</span>
-            </div>
-            <div class="odos-header-actions">
-              <button class="icon-btn" id="btn-toggle-expand" title="Expand panel">&#9650;</button>
-              <button class="icon-btn" id="btn-close-panel" title="Dismiss panel">&times;</button>
-            </div>
+      <aside class="odos-panel" aria-label="Odos application review">
+        <header class="odos-header">
+          <span class="odos-wordmark">Odos</span>
+          <span class="panel-context">${escapeHtml(step)}</span>
+          <div class="header-actions">
+            <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
+            <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Close review and stop Odos" title="Close review and stop Odos">&times;</button>
           </div>
-        </div>
-      `
-          : `
-        <div class="odos-panel">
-          <div class="odos-header" id="panel-header-btn">
-            <div class="odos-header-left">
-              <span class="odos-brand-pill">ODOS</span>
-              <div class="odos-header-titles">
-                <div class="odos-title" title="${companyName}">${companyName}</div>
-                <div class="odos-subtitle">${atsLabel} ${confidenceText ? '&bull; ' + confidenceText : ''} ${isDuplicate ? '&bull; Re-fill' : ''}${this.options.buildId ? ' &bull; build ' + escapeHtml(this.options.buildId) : ''}</div>
-              </div>
-            </div>
-            <div class="odos-header-actions">
-              <button class="icon-btn" id="btn-toggle-expand" title="Minimize panel">&minus;</button>
-              <button class="icon-btn" id="btn-close-panel" title="Dismiss panel">&times;</button>
-            </div>
-          </div>
-
+        </header>
+        <div id="panel-content">
           <div class="odos-body">
-            ${
-              captcha?.present
-                ? `
-              <div class="captcha-alert">
-                <span>⚠️</span>
-                <div>
-                  <strong>${captcha.type ? captcha.type + ' ' : ''}CAPTCHA Detected:</strong>
-                  Odos never bypasses security checks. Please solve the CAPTCHA before submitting.
-                </div>
-              </div>
-            `
-                : ''
-            }
-
-            ${this.renderPageStatus()}
-            ${this.renderDocumentChoices()}
-
+            <h2 id="review-heading" tabindex="-1">${heading}</h2>
+            ${total ? `<progress value="${verified.length}" max="${total}" aria-label="${count}"></progress>
+              <p class="review-count">${count}</p>` : ''}
+            ${captcha?.present ? `<p class="captcha-alert" role="status">Complete the ${escapeHtml(captcha.type || '')} CAPTCHA on the form before submitting.</p>` : ''}
+            <ul class="field-list review-list">${mismatchRows}${unanswered.map(({f, i}) => this.renderReviewRow(f, i, 'empty')).join('')}</ul>
+            <p id="no-search-results" hidden>No matching questions.</p>
+            ${verified.length ? `<details id="verified-answers"><summary>View ${verified.length} ${countedAs} ${verified.length === 1 ? 'answer' : 'answers'}</summary>
+              <ul class="field-list">${verifiedRows}</ul></details>` : ''}
+            ${documents ? `<details id="application-documents"><summary>Application documents</summary>${documents}</details>` : ''}
             ${this.renderProposals()}
-
-            <div class="stat-grid">
-              <div class="stat-box ${this.activeTab === 'all' ? 'active' : ''}" id="tab-all">
-                <div class="stat-num">${totalFields}</div>
-                <div class="stat-label">Total</div>
+            <details id="review-tools"><summary>Review tools</summary>
+              ${total ? `<label class="search-label">Find a question<input type="search" id="field-search-input" value="${escapeHtml(this.searchQuery)}" autocomplete="off"></label>` : ''}
+              <div class="tools-actions">
+                ${this.options.onUndoPrefill ? '<button type="button" id="btn-undo" class="text-btn">Undo prefill</button>' : ''}
+                ${this.options.getDiagnostics ? '<button type="button" id="btn-copy-diagnostics" class="text-btn">Copy diagnostics</button>' : ''}
               </div>
-              <div class="stat-box ${this.activeTab === 'filled' ? 'active' : ''}" id="tab-filled">
-                <div class="stat-num">${ready}</div>
-                <div class="stat-label">Ready</div>
-              </div>
-              <div class="stat-box ${this.activeTab === 'needs_review' ? 'active' : ''}" id="tab-review">
-                <div class="stat-num">${emptyFields.length + unverifiedCount}</div>
-                <div class="stat-label">Needs Review</div>
-              </div>
-            </div>
-
-            <div class="search-wrapper">
-              <input
-                type="text"
-                class="field-search-input"
-                id="field-search-input"
-                placeholder="Search fields..."
-                value="${this.searchQuery}"
-              />
-            </div>
-
-            <div class="field-list-wrapper">
-              ${
-                !hasAnyFieldsToShow
-                  ? `<div class="empty-state">No fields to display in this category.</div>`
-                  : `
-                <ul class="field-list">
-                  ${
-                    showEmpty
-                      ? emptyFields
-                          .map((f, i) => this.renderReviewRow(f, i, 'empty'))
-                          .join('')
-                      : ''
-                  }
-
-                  ${
-                    showFilled || unverifiedCount > 0
-                      ? filledFields
-                          .map((f, i) =>
-                            f.status === 'unverified'
-                              ? showEmpty ? this.renderReviewRow(f, i, 'filled') : ''
-                              : !showFilled ? '' : `
-                      <li class="field-item" data-type="filled" data-index="${i}">
-                        <div class="field-info">
-                          <div class="field-title-row">
-                            <span class="field-title">${escapeHtml(f.label || f.name || 'Unlabeled field')}</span>
-                            ${f.required ? '<span class="badge-required">Required</span>' : ''}
-                          </div>
-                          <span class="field-meta">${escapeHtml(f.source === 'existing' ? 'Already on the form' : f.confirmedOnForm ? 'Confirmed by you' : f.canonical || 'Prefilled')}${f.source === 'ai' ? '<span class="field-source">· AI</span>' : ''}</span>
-                        </div>
-                        <span class="field-val-badge" title="${escapeHtml(f.matchedValue || 'Filled')}">${escapeHtml(f.matchedValue || 'Filled')}</span>
-                      </li>
-                    `
-                          )
-                          .join('')
-                      : ''
-                  }
-                </ul>
-              `
-              }
-            </div>
-
-            <div class="invariant-notice">
-              <strong>Human submission required:</strong> Odos does not click final submit buttons. Review your answers above and submit when ready.
-              ${this.options.getDiagnostics ? '<button type="button" id="btn-copy-diagnostics" class="link-btn" title="Copy what Odos saw and did on this page">Copy diagnostics</button>' : ''}
-            </div>
-
-            <div class="panel-actions">
-              ${
-                this.options.onUndoPrefill
-                  ? `<button class="btn-undo" id="btn-undo">Undo Prefill</button>`
-                  : ''
-              }
-              <button class="btn-submit" id="btn-mark-submitted">Mark Submitted</button>
-            </div>
+              ${!pageStatus?.readyToSubmit ? recordAction : ''}
+              <p class="tool-meta">${context}${this.options.buildId ? ' · build ' + escapeHtml(this.options.buildId) : ''}</p>
+            </details>
           </div>
+          <footer class="panel-footer">
+            ${pageStatus ? `<p class="page-status-msg" role="status">${escapeHtml(pageStatus.message)}</p>` : ''}
+            ${pageStatus?.canContinue && this.options.onContinue ? `<button type="button" id="btn-continue" class="primary-btn" ${pageStatus.working ? 'disabled' : ''}>${pageStatus.recheck ? 'Recheck answers' : 'Continue'}</button>` : ''}
+            ${pageStatus?.readyToSubmit ? recordAction : ''}
+          </footer>
         </div>
-      `
-      }
-    `;
+      </aside>`;
 
-    // Attach event listeners
-    const headerEl = this.shadow.getElementById('panel-header-btn');
-    headerEl?.addEventListener('click', (e) => {
-      // Don't toggle if an action button inside the header was clicked
-      if ((e.target as HTMLElement).closest('.icon-btn')) return;
-      this.isExpanded = !this.isExpanded;
-      this.updateUI();
-    });
-
-    const toggleExpandBtn = this.shadow.getElementById('btn-toggle-expand');
-    toggleExpandBtn?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.isExpanded = !this.isExpanded;
-      this.updateUI();
-    });
-
-    const closeBtn = this.shadow.getElementById('btn-close-panel');
-    closeBtn?.addEventListener('click', (e) => {
-      e.stopPropagation();
+    this.setExpanded(this.isExpanded);
+    this.shadow.getElementById('btn-toggle-expand')!.addEventListener('click', () => this.setExpanded(!this.isExpanded));
+    this.shadow.getElementById('btn-close-panel')!.addEventListener('click', () => {
       this.options.onClose?.();
       this.destroy();
     });
+    restore();
+    this.bindReviewActions(filledFields, emptyFields);
+  }
 
-    if (this.isExpanded) {
-      const tabAll = this.shadow.getElementById('tab-all');
-      tabAll?.addEventListener('click', () => {
-        this.activeTab = 'all';
-        this.updateUI();
-      });
+  private bindReviewActions(filledFields: FormField[], emptyFields: FormField[]): void {
+    if (!this.shadow) return;
+    const searchInput = this.shadow.getElementById('field-search-input') as HTMLInputElement | null;
+    searchInput?.addEventListener('input', (e) => {
+      this.searchQuery = (e.target as HTMLInputElement).value;
+      this.filterFieldsBySearch(this.searchQuery);
+    });
 
-      const tabFilled = this.shadow.getElementById('tab-filled');
-      tabFilled?.addEventListener('click', () => {
-        this.activeTab = this.activeTab === 'filled' ? 'all' : 'filled';
-        this.updateUI();
-      });
+    // If we had a search query before re-render, apply it
+    if (this.searchQuery) {
+      this.filterFieldsBySearch(this.searchQuery);
+    }
 
-      const tabReview = this.shadow.getElementById('tab-review');
-      tabReview?.addEventListener('click', () => {
-        this.activeTab = this.activeTab === 'needs_review' ? 'all' : 'needs_review';
-        this.updateUI();
-      });
-
-      const searchInput = this.shadow.getElementById('field-search-input') as HTMLInputElement | null;
-      searchInput?.addEventListener('input', (e) => {
-        this.searchQuery = (e.target as HTMLInputElement).value;
-        this.filterFieldsBySearch(this.searchQuery);
-      });
-
-      // If we had a search query before re-render, apply it
-      if (this.searchQuery) {
-        this.filterFieldsBySearch(this.searchQuery);
-      }
-
-      const markSubmittedBtn = this.shadow.getElementById('btn-mark-submitted');
-      markSubmittedBtn?.addEventListener('click', async () => {
+    const markSubmittedBtn = this.shadow.querySelector<HTMLButtonElement>('#btn-mark-submitted');
+    markSubmittedBtn?.addEventListener('click', async () => {
+      markSubmittedBtn.disabled = true;
+      try {
         if (await this.options.onConfirmSubmitted() !== false) this.showSubmittedNotice();
-      });
+      } finally {
+        markSubmittedBtn.disabled = false;
+      }
+    });
 
-      this.shadow.querySelectorAll<HTMLButtonElement>('button[data-learn]').forEach((btn) => {
-        btn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          const p = this.proposals[Number(btn.getAttribute('data-proposal'))];
-          if (!p) return;
-          if (btn.getAttribute('data-learn') === 'dismiss') {
-            p.state = 'dismissed';
-            this.updateUI();
-            return;
-          }
-          btn.disabled = true;
-          try {
-            await this.options.onSaveAnswers?.([{ field: p.field, value: p.value }]);
-            p.state = 'saved';
-          } catch {
-            btn.disabled = false;
-          }
+    this.shadow.querySelectorAll<HTMLButtonElement>('button[data-learn]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const p = this.proposals[Number(btn.getAttribute('data-proposal'))];
+        if (!p) return;
+        if (btn.getAttribute('data-learn') === 'dismiss') {
+          p.state = 'dismissed';
           this.updateUI();
-        });
-      });
-
-      const continueBtn = this.shadow.getElementById('btn-continue') as HTMLButtonElement | null;
-      continueBtn?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        continueBtn.disabled = true;
-        continueBtn.textContent = this.options.pageStatus?.recheck ? 'Checking…' : 'Continuing…';
-        this.options.onContinue?.();
-      });
-
-      const diagBtn = this.shadow.getElementById('btn-copy-diagnostics') as HTMLButtonElement | null;
-      diagBtn?.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (!this.options.getDiagnostics) return;
-        const text = this.options.getDiagnostics();
+          return;
+        }
+        btn.disabled = true;
         try {
-          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-            diagBtn.textContent = 'Copied';
-          } else {
-            throw new Error('clipboard unavailable');
-          }
+          await this.options.onSaveAnswers?.([{ field: p.field, value: p.value }]);
+          p.state = 'saved';
         } catch {
-          console.log('[Odos] diagnostics\n' + text);
-          diagBtn.textContent = 'Printed to console';
+          btn.disabled = false;
         }
-        setTimeout(() => {
-          diagBtn.textContent = 'Copy diagnostics';
-        }, 2000);
+        this.updateUI();
       });
+    });
 
-      const undoBtn = this.shadow.getElementById('btn-undo');
-      undoBtn?.addEventListener('click', () => {
-        if (this.options.onUndoPrefill) {
-          this.options.onUndoPrefill();
+    const continueBtn = this.shadow.getElementById('btn-continue') as HTMLButtonElement | null;
+    continueBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      continueBtn.disabled = true;
+      continueBtn.textContent = this.options.pageStatus?.recheck ? 'Checking…' : 'Continuing…';
+      this.options.onContinue?.();
+    });
+
+    const diagBtn = this.shadow.getElementById('btn-copy-diagnostics') as HTMLButtonElement | null;
+    diagBtn?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!this.options.getDiagnostics) return;
+      const text = this.options.getDiagnostics();
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          diagBtn.textContent = 'Copied';
+        } else {
+          throw new Error('clipboard unavailable');
         }
-      });
-
-      // Jump to a field on row click; inline controls stop propagation.
-      const rows = this.shadow.querySelectorAll('.field-item');
-      rows.forEach((el) => {
-        el.addEventListener('click', (e) => {
-          if ((e.target as HTMLElement).closest('button, .inline-answer')) return;
-          const idx = Number(el.getAttribute('data-index'));
-          const list = el.getAttribute('data-type') === 'empty' ? emptyFields : filledFields;
-          const field = list[idx];
-          if (field?.element && typeof field.element.scrollIntoView === 'function') {
-            field.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            if (typeof field.element.focus === 'function') {
-              if (field.type === 'manual' && field.element.tabIndex < 0) field.element.tabIndex = -1;
-              field.element.focus();
-            }
-            this.pulseElement(field.element);
-          }
-        });
-      });
-
-      for (const btn of this.shadow.querySelectorAll<HTMLButtonElement>('button[data-accept]')) {
-        btn.addEventListener('click', () => {
-          const row = btn.closest<HTMLElement>('[data-index]')!;
-          const field = (row.dataset.type === 'filled' ? filledFields : emptyFields)[Number(row.dataset.index)];
-          if (this.options.onAcceptCurrent?.(field)) {
-            this.applyOutcome(field, { status: 'verified', reason: 'confirmed_by_applicant', value: field.matchedValue });
-            this.updateUI();
-          } else {
-            btn.textContent = 'Complete the answer on the form first';
-          }
-        });
+      } catch {
+        console.log('[Odos] diagnostics\n' + text);
+        diagBtn.textContent = 'Printed to console';
       }
+      setTimeout(() => {
+        diagBtn.textContent = 'Copy diagnostics';
+      }, 2000);
+    });
 
-      for (const select of this.shadow.querySelectorAll<HTMLSelectElement>('[data-document]')) {
-        select.addEventListener('change', async () => {
-          const file = [...filledFields, ...emptyFields].filter(f => f.type === 'file')[Number(select.dataset.document)];
-          const notice = select.parentElement?.querySelector('[role="status"]');
-          select.disabled = true;
-          try {
-            this.options.application = await this.options.onChooseDocument!(file, select.value || null);
-            this.applyOutcome(file, { status: file.status || 'skipped', reason: file.statusReason || '' });
-            this.updateUI();
-          } catch (error) {
-            select.disabled = false;
-            if (notice) notice.textContent = error instanceof Error ? error.message : 'Could not change the document.';
-          }
-        });
+    const undoBtn = this.shadow.getElementById('btn-undo');
+    undoBtn?.addEventListener('click', () => {
+      if (this.options.onUndoPrefill) {
+        this.options.onUndoPrefill();
       }
+    });
 
-      // Inline Fill / Fill & remember
-      this.shadow.querySelectorAll<HTMLElement>('.inline-answer').forEach((box) => {
-        const idx = Number(box.getAttribute('data-index'));
-        const list = box.getAttribute('data-type') === 'empty' ? emptyFields : filledFields;
-        const field = list[idx];
-        const input = box.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, select:not([data-answer-scope]), textarea');
-        const fillBtn = box.querySelector<HTMLButtonElement>('button[data-action="fill"]');
-        const rememberBtn = box.querySelector<HTMLButtonElement>('button[data-action="remember"]');
-        const run = async (remember: boolean) => {
-          if (!field || !input || !this.options.onFillField) return;
-          const value = input instanceof HTMLSelectElement && input.multiple
-            ? Array.from(input.selectedOptions, o => o.value).join('; ') : input.value.trim();
-          if (!value) return;
-          if (fillBtn) fillBtn.disabled = true;
-          if (rememberBtn) rememberBtn.disabled = true;
-          try {
-            const scope = box.querySelector<HTMLSelectElement>('[data-answer-scope]')?.value as AnswerScopeKind | undefined;
-            const outcome = remember && scope ? await this.options.onFillField(field, value, remember, scope) :
-              await this.options.onFillField(field, value, remember);
-            this.applyOutcome(field, outcome);
-          } finally {
-            this.updateUI();
-          }
-        };
-        fillBtn?.addEventListener('click', (e) => {
-          e.stopPropagation();
-          run(false);
-        });
-        rememberBtn?.addEventListener('click', (e) => {
-          e.stopPropagation();
-          run(true);
-        });
-        input?.addEventListener('click', (e) => e.stopPropagation());
-        input?.addEventListener('keydown', (e) => {
-          if ((e as KeyboardEvent).key === 'Enter' && !(input instanceof HTMLTextAreaElement)) {
-            e.preventDefault();
-            e.stopPropagation();
-            run(false);
-          }
-        });
+    for (const button of this.shadow.querySelectorAll<HTMLButtonElement>('button[data-go]')) {
+      button.addEventListener('click', () => {
+        const row = button.closest<HTMLElement>('.field-item')!;
+        const fields = row.dataset.type === 'filled' ? filledFields : emptyFields;
+        this.goToQuestion(fields[Number(row.dataset.index)]);
       });
     }
+
+    for (const btn of this.shadow.querySelectorAll<HTMLButtonElement>('button[data-accept]')) {
+      btn.addEventListener('click', () => {
+        const row = btn.closest<HTMLElement>('[data-index]')!;
+        const field = (row.dataset.type === 'filled' ? filledFields : emptyFields)[Number(row.dataset.index)];
+        if (this.options.onAcceptCurrent?.(field)) {
+          this.applyOutcome(field, { status: 'verified', reason: 'confirmed_by_applicant', value: field.matchedValue });
+          this.updateUI();
+        } else {
+          btn.textContent = 'Complete the answer on the form first';
+        }
+      });
+    }
+
+    for (const select of this.shadow.querySelectorAll<HTMLSelectElement>('[data-document]')) {
+      select.addEventListener('change', async () => {
+        const file = [...filledFields, ...emptyFields].filter(f => f.type === 'file')[Number(select.dataset.document)];
+        const notice = select.parentElement?.querySelector('[role="status"]');
+        select.disabled = true;
+        try {
+          this.options.application = await this.options.onChooseDocument!(file, select.value || null);
+          this.applyOutcome(file, { status: file.status || 'skipped', reason: file.statusReason || '' });
+          this.updateUI();
+        } catch (error) {
+          select.disabled = false;
+          if (notice) notice.textContent = error instanceof Error ? error.message : 'Could not change the document.';
+        }
+      });
+    }
+
+    // Inline Fill / Fill & remember
+    this.shadow.querySelectorAll<HTMLElement>('.inline-answer').forEach((box) => {
+      const idx = Number(box.getAttribute('data-index'));
+      const list = box.getAttribute('data-type') === 'empty' ? emptyFields : filledFields;
+      const field = list[idx];
+      const input = box.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, select:not([data-answer-scope]), textarea');
+      const fillBtn = box.querySelector<HTMLButtonElement>('button[data-action="fill"]');
+      const rememberBtn = box.querySelector<HTMLButtonElement>('button[data-action="remember"]');
+      const run = async (remember: boolean) => {
+        if (!field || !input || !this.options.onFillField) return;
+        const value = input instanceof HTMLSelectElement && input.multiple
+          ? Array.from(input.selectedOptions, o => o.value).join('; ') : input.value.trim();
+        if (!value) return;
+        if (fillBtn) fillBtn.disabled = true;
+        if (rememberBtn) rememberBtn.disabled = true;
+        try {
+          const scope = box.querySelector<HTMLSelectElement>('[data-answer-scope]')?.value as AnswerScopeKind | undefined;
+          const outcome = remember && scope ? await this.options.onFillField(field, value, remember, scope) :
+            await this.options.onFillField(field, value, remember);
+          this.applyOutcome(field, outcome);
+        } finally {
+          this.updateUI();
+        }
+      };
+      fillBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        run(false);
+      });
+      rememberBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        run(true);
+      });
+      input?.addEventListener('click', (e) => e.stopPropagation());
+      input?.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === 'Enter' && !(input instanceof HTMLTextAreaElement)) {
+          e.preventDefault();
+          e.stopPropagation();
+          run(false);
+        }
+      });
+    });
   }
 
   /**
@@ -531,7 +430,7 @@ export class ReviewPanelController {
     } else {
       this.proposals.push({ field, value: v, state: 'pending' });
     }
-    if (this.shadow && this.isExpanded) this.updateUI();
+    if (this.shadow) this.updateUI();
   }
 
   getPendingProposals(): ManualEdit[] {
@@ -541,19 +440,48 @@ export class ReviewPanelController {
   /** Updates the multi-page status line in place (e.g. "moving to the next step…"). */
   setStatus(status: PageStatus): void {
     this.options.pageStatus = status;
-    if (this.shadow && this.isExpanded) this.updateUI();
+    if (this.shadow) this.updateUI();
   }
 
-  private renderPageStatus(): string {
-    const st = this.options.pageStatus;
-    if (!st) return '';
-    const title = st.title ? ` · ${escapeHtml(st.title)}` : '';
-    return `
-      <div class="page-status ${st.working ? 'page-status-working' : ''}">
-        <div class="page-status-head">${st.recheck ? 'Application review' : `Page ${st.pageNumber}${title}`}</div>
-        <div class="page-status-msg">${escapeHtml(st.message)}</div>
-        ${st.canContinue && this.options.onContinue ? '<button type="button" id="btn-continue" class="btn-continue">'+ (st.recheck ? 'Recheck answers' : 'Continue') + '</button>' : ''}
-      </div>`;
+  private setExpanded(expanded: boolean): void {
+    this.isExpanded = expanded;
+    if (!this.shadow) return;
+    this.shadow.getElementById('panel-content')!.hidden = !expanded;
+    this.shadow.querySelector('.odos-panel')!.classList.toggle('odos-panel-collapsed', !expanded);
+    const button = this.shadow.getElementById('btn-toggle-expand')!;
+    button.textContent = expanded ? '−' : '+';
+    button.setAttribute('aria-expanded', String(expanded));
+    const label = expanded ? 'Minimize review' : 'Expand review';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  private goToQuestion(field: FormField): void {
+    if (!field?.element.isConnected || field.missingFromStep) return;
+    const visible = (el: HTMLElement | undefined | null): el is HTMLElement => {
+      if (!el?.isConnected || el.closest('[hidden],[inert],:disabled,[aria-hidden="true"],input[type="hidden"]')) return false;
+      const style = getComputedStyle(el);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    };
+    const candidates = [field.element, field.trigger, ...(field.manualControls || []), ...(field.groupElements || []), ...(field.groupButtons || [])];
+    if (field.element instanceof HTMLInputElement) candidates.push(...Array.from(field.element.labels || []));
+    const targets = candidates.filter(visible);
+    const target = targets.find(el => el.tabIndex >= 0) || targets[0];
+    if (!target) return;
+    if (window.innerWidth <= 790) this.setExpanded(false);
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) {
+      target.tabIndex = -1;
+      target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
+    }
+    target.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    const fieldRect = target.getBoundingClientRect();
+    const panelRect = this.host?.getBoundingClientRect();
+    if (panelRect && fieldRect.left < panelRect.right && fieldRect.right > panelRect.left &&
+        fieldRect.top < panelRect.bottom && fieldRect.bottom > panelRect.top) this.setExpanded(false);
+    target.focus({ preventScroll: true });
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      target.animate?.([{ outline: '3px solid #653a6a' }, { outline: '3px solid transparent' }], { duration: 1400 });
+    }
   }
 
   private renderDocumentChoices(): string {
@@ -565,7 +493,7 @@ export class ReviewPanelController {
       const matching = documents.filter(d => (d.role || 'resume') === role);
       if (!matching.length) return '';
       const chosen = documentForRole({ resumes: documents }, application?.documentSelections, role)?.id;
-      return `<label class="field-meta">${escapeHtml(f.label || documentRoleLabel(role))}
+      return `<label class="document-choice">${escapeHtml(f.label || documentRoleLabel(role))}
         <select data-document="${i}" aria-label="Document for ${escapeHtml(f.label)}">
           <option value="">Choose a file on the form</option>
           ${matching.map(d => `<option value="${escapeHtml(d.id)}" ${d.id === chosen ? 'selected' : ''}>${escapeHtml(d.fileName)}</option>`).join('')}
@@ -618,7 +546,7 @@ export class ReviewPanelController {
     } else if (f.statusReason === 'review_draft') {
       meta = 'Draft from your saved information. Review and edit it before choosing Fill.';
     } else if (f.statusReason === 'value_not_retained') {
-      meta = 'The form changed this answer. It currently shows ' + escapeHtml(current || '(empty)') + '.';
+      meta = '';
     } else if (f.manualOnlyReason === 'ambiguous_repeat_row' || f.manualOnlyReason === 'unmatched_repeat_row') {
       meta = 'Check which record this row belongs to and answer it on the form.';
     } else if (f.type === 'manual') {
@@ -632,9 +560,9 @@ export class ReviewPanelController {
     } else if (f.statusReason === 'date_format_or_precision') {
       meta = 'The saved date is incomplete or has a different format. Enter the requested date.';
     } else if (suggestion) {
-      meta = `closest: ${escapeHtml(suggestion.text)} (${Math.round(suggestion.score * 100)}%)`;
+      meta = `Closest match: ${escapeHtml(suggestion.text)}`;
     } else {
-      meta = 'Left empty for your review';
+      meta = 'Odos couldn’t find a saved answer.';
     }
 
     let control = '';
@@ -661,37 +589,39 @@ export class ReviewPanelController {
       <option value="application" ${defaultScope === 'application' ? 'selected' : ''}>This application</option>
       ${context.employer && !/^unknown( company)?$/i.test(context.employer) ? `<option value="employer" ${defaultScope === 'employer' ? 'selected' : ''}>This employer</option>` : ''}
       <option value="personal" ${defaultScope === 'personal' ? 'selected' : ''}>All applications</option></select></label>` : '';
-    const badge = isUnverified
-      ? `<span class="check-badge" title="${escapeHtml(f.matchedValue || '')}">Check: ${escapeHtml(f.matchedValue || '')}</span>`
-      : isSkipped
-        ? '<span class="skip-badge">Skipped</span>'
-        : '<span class="review-badge">Needs input &rarr;</span>';
-
+    const label = escapeHtml(f.label || f.name || 'Application question');
+    const key = this.fieldKey(f);
+    const changed = f.statusReason === 'value_not_retained' || f.statusReason === 'document_mismatch';
+    const kind = f.missingFromStep ? 'Question removed' : changed ? 'The form changed this answer' :
+      isUnverified ? 'Check this answer' : f.required ? 'Required answer' : 'Optional question';
+    const expectedLabel = f.source === 'existing' ? 'Previously on the form' : f.source === 'manual' ? 'Your answer' : 'Odos entered';
+    const compare = !f.missingFromStep && (isUnverified || changed) && f.matchedValue !== undefined;
+    const acceptLabel = f.missingFromStep ? 'This question no longer applies' : opaque ? 'I answered this on the form' :
+      hasAnswer(f) ? 'Use the current answer' : 'Leave this blank';
     return `
-      <li class="field-item ${listType === 'empty' ? 'field-item-empty' : 'field-item-unverified'} ${canFill ? 'field-item-stack' : ''}" data-type="${listType}" data-index="${i}">
-        <div class="field-row-main">
-          <div class="field-info">
-            <div class="field-title-row">
-              <span class="field-title">${escapeHtml(f.label || f.name || 'Unlabeled field')}</span>
-              ${f.required ? '<span class="badge-required">Required</span>' : ''}
-            </div>
-            <span class="field-meta">${meta}</span>
-          </div>
-          ${badge}
+      <li class="field-item ${listType === 'empty' ? 'field-item-empty' : 'field-item-unverified'}" data-type="${listType}" data-index="${i}" data-field-key="${key}">
+        <p class="question-kind ${kind === 'Optional question' ? 'optional-kind' : ''}">${kind}</p>
+        <h3 class="field-title">${label}</h3>
+        ${meta ? `<p class="field-meta">${meta}</p>` : ''}
+        ${compare ? `<dl class="answer-comparison">
+          <div><dt>${expectedLabel}</dt><dd>${escapeHtml(f.matchedValue || 'Blank')}</dd></div>
+          <div><dt>On the form</dt><dd>${escapeHtml(current || 'Blank')}</dd></div>
+        </dl>` : ''}
+        <div class="question-actions">
+          ${!f.missingFromStep ? `<button type="button" data-go class="text-btn go-btn" aria-label="Go to question: ${label}">Go to question <span aria-hidden="true">↗</span></button>` : ''}
+          ${canAccept ? `<button type="button" class="text-btn" data-accept>${acceptLabel}</button>` : ''}
         </div>
-        ${canAccept ? `<button type="button" class="learn-btn secondary" data-accept>${f.missingFromStep ? 'This question no longer applies' : opaque ? 'I answered this on the form' : hasAnswer(f) ? 'Use the current answer' : 'Leave this blank'}</button>` : ''}
-        ${
-          canFill
-            ? `<div class="inline-answer" data-type="${listType}" data-index="${i}">
-                ${control}
-                <button type="button" data-action="fill" title="Fill this field">Fill</button>
-                ${scopeSelector}
-                <button type="button" class="secondary" data-action="remember" title="Fill and remember this answer for next time">Fill &amp; remember</button>
-              </div>`
-            : ''
-        }
-      </li>
-    `;
+        ${canFill ? `<details id="answer-editor-${key}" class="answer-editor"><summary>${f.statusReason === 'review_draft' ? 'Edit suggested draft' : 'Answer in Odos'}</summary>
+          <div class="inline-answer" data-type="${listType}" data-index="${i}">
+            ${control}
+            <div class="fill-actions">
+              <button type="button" data-action="fill">Fill</button>
+              <button type="button" class="secondary" data-action="remember">Fill &amp; remember</button>
+            </div>
+            ${scopeSelector}
+          </div></details>` : ''}
+      </li>`;
+
   }
 
   /**
@@ -703,7 +633,10 @@ export class ReviewPanelController {
       const idx = list.indexOf(field);
       if (idx >= 0) list.splice(idx, 1);
     };
-    if (outcome.status === 'verified' || outcome.status === 'unverified') {
+    if (field.removalReviewed) {
+      removeFrom(emptyFields);
+      removeFrom(filledFields);
+    } else if (outcome.status === 'verified' || outcome.status === 'unverified') {
       removeFrom(emptyFields);
       if (!filledFields.includes(field)) filledFields.push(field);
     } else {
@@ -715,21 +648,27 @@ export class ReviewPanelController {
   private filterFieldsBySearch(query: string): void {
     if (!this.shadow) return;
     const cleanQuery = query.toLowerCase().trim();
-    const items = this.shadow.querySelectorAll('.field-item');
-    items.forEach((item) => {
-      const text = item.textContent?.toLowerCase() || '';
-      if (!cleanQuery || text.includes(cleanQuery)) {
-        (item as HTMLElement).style.display = 'flex';
-      } else {
-        (item as HTMLElement).style.display = 'none';
-      }
+    const items = this.shadow.querySelectorAll<HTMLElement>('.field-item');
+    let matched = 0;
+    items.forEach(item => {
+      item.hidden = !(item.textContent || '').toLowerCase().includes(cleanQuery);
+      if (!item.hidden) matched++;
     });
+    const verified = this.shadow.querySelector<HTMLDetailsElement>('#verified-answers');
+    if (verified && cleanQuery && verified.querySelector('.field-item:not([hidden])')) verified.open = true;
+    const noResults = this.shadow.getElementById('no-search-results');
+    if (noResults) noResults.hidden = !cleanQuery || matched > 0;
   }
 
   showSubmittedNotice(): void {
-    if (!this.shadow) return;
+    if (!this.shadow || this.receiptVisible) return;
     const body = this.shadow.querySelector('.odos-body');
     if (!body) return;
+    this.receiptVisible = true;
+    this.host?.setAttribute('data-odos-receipt', '');
+    this.setExpanded(true);
+    const footer = this.shadow.querySelector<HTMLElement>('.panel-footer');
+    if (footer) footer.hidden = true;
 
     const handled = new Set(this.proposals.filter((p) => p.state !== 'pending').map((p) => p.field));
     const edits = (this.options.getManualEdits ? this.options.getManualEdits() : []).filter((e) => !handled.has(e.field));
@@ -737,7 +676,7 @@ export class ReviewPanelController {
       edits.length > 0 && this.options.onSaveAnswers
         ? `
         <div class="save-offer" id="save-offer">
-          <div style="font-size:12px; font-weight:600; margin-bottom:4px;">Remember ${edits.length} answer${edits.length === 1 ? '' : 's'} you filled by hand?</div>
+          <strong>Remember ${edits.length} answer${edits.length === 1 ? '' : 's'} you filled by hand?</strong>
           ${edits
             .map(
               (e, i) => `
@@ -746,21 +685,21 @@ export class ReviewPanelController {
             </label>`
             )
             .join('')}
-          <button id="btn-save-answers" style="margin-top:8px; background:#09090b; color:#fafafa; border:1px solid #09090b; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Save selected</button>
+          <button type="button" id="btn-save-answers" class="primary-btn">Save selected</button>
         </div>`
         : '';
 
     body.innerHTML = `
-      <div style="padding: 24px 16px; text-align: center; color: #09090b; display: flex; flex-direction: column; align-items: center; gap: 8px;">
-        <div style="width: 36px; height: 36px; border-radius: 50%; background: #09090b; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700;">✓</div>
-        <strong style="font-size: 14px; color: #09090b;">Application Recorded</strong>
-        <p style="font-size: 12px; color: #71717a; line-height: 1.5; max-width: 280px;">
-          Your responses and application record have been saved to your local Odos database.
-        </p>
+      <div class="receipt">
+        <span class="receipt-check" aria-hidden="true">✓</span>
+        <h2 role="status">Application recorded</h2>
+        <p>Your submission is saved in your dashboard.</p>
         ${offer}
-        <button id="btn-submitted-close" style="margin-top: 8px; background: #f4f4f5; border: 1px solid #e4e4e7; color: #09090b; padding: 7px 16px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer;">
-          Close
-        </button>
+        <div class="receipt-actions">
+          ${this.options.onViewApplication ? '<button type="button" id="btn-view-application" class="primary-btn">View application</button>' : ''}
+          <button type="button" id="btn-submitted-close" class="secondary">Close</button>
+        </div>
+        <p id="receipt-status" role="status"></p>
       </div>
     `;
 
@@ -779,24 +718,24 @@ export class ReviewPanelController {
       }
     });
 
+    const viewButton = this.shadow.querySelector<HTMLButtonElement>('#btn-view-application');
+    viewButton?.addEventListener('click', async () => {
+      viewButton.disabled = true;
+      const status = body.querySelector<HTMLElement>('#receipt-status')!;
+      status.textContent = '';
+      try {
+        await this.options.onViewApplication?.();
+      } catch {
+        status.textContent = 'Couldn’t open this application. Try again.';
+      } finally {
+        viewButton.disabled = false;
+      }
+    });
     const closeBtn = this.shadow.getElementById('btn-submitted-close');
     closeBtn?.addEventListener('click', () => {
+      this.options.onClose?.();
       this.destroy();
     });
-  }
-
-  private pulseElement(el: HTMLElement): void {
-    const originalOutline = el.style.outline;
-    const originalTransition = el.style.transition;
-    const originalBoxShadow = el.style.boxShadow;
-    el.style.transition = 'all 0.2s ease';
-    el.style.outline = '3px solid #2563eb';
-    el.style.boxShadow = '0 0 0 4px rgba(37, 99, 235, 0.25)';
-    setTimeout(() => {
-      el.style.outline = originalOutline;
-      el.style.boxShadow = originalBoxShadow;
-      el.style.transition = originalTransition;
-    }, 1800);
   }
 
   destroy(): void {

@@ -3,6 +3,7 @@ import bundledConfig from '../core/config/bundledConfig.json';
 import { PromptApiProvider, SemanticMatcher, SemanticRequest } from '../core/semantic';
 import { documentForRole } from '../core/applicationDocuments';
 import { loadSettings } from '../core/settings';
+import { dashboardPath, type DashboardRecord } from '../core/dashboardRoute';
 
 // Semantic tier (eng review R6b): the on-device Prompt API is reachable from extension
 // contexts, so the content script asks the worker over messaging. Unavailable => null.
@@ -177,6 +178,25 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const result = await repository.checkDuplicateApplication({ url: message.url, company: message.company, title: message.title });
           const submittedAt = result.application?.submittedAt || result.audit?.appliedAt || null;
           sendResponse({ success: true, data: { submittedAt } });
+          break;
+        }
+
+        case 'OPEN_SUBMITTED_APPLICATION': {
+          if (!_sender.tab || !_sender.url) throw new Error('The application tab is unavailable.');
+          let record: DashboardRecord | undefined;
+          if (message.applicationId) {
+            // A receipt belongs to one saved attempt, even on a separate thank-you URL.
+            const application = await repository.getApplication(message.applicationId);
+            if (application) record = { applicationId: application.id };
+          } else {
+            // A marker can stay open across a status edit. Look up the job again on click.
+            const match = await repository.checkDuplicateApplication({ url: _sender.url });
+            if (match.application) record = { applicationId: match.application.id };
+            else if (match.audit) record = { auditId: match.audit.id };
+          }
+          if (!record) throw new Error('This application record is no longer available.');
+          await chrome.tabs.create({ url: chrome.runtime.getURL(dashboardPath('applications', record)) });
+          sendResponse({ success: true });
           break;
         }
 

@@ -38,22 +38,66 @@ it('switches both the tracker and applied links between active records and archi
   await act(async () => root.render(createElement(ApplicationsView, { jobs, applications, onUpdate: vi.fn() })));
   expect(host.textContent).toContain('Current role');
   expect(host.textContent).not.toContain('Older role');
-  expect(host.querySelector('[aria-label="Duplicate applications blocked"]')).toBeTruthy();
-  const history = host.querySelector<HTMLSelectElement>('[aria-label="Application history"]')!;
-  const selectHistory = (value: string) => act(() => {
-    history.value = value;
+  expect(host.textContent).toContain('Duplicate applications blocked');
+  const switchList = (label: string) => act(() =>
+    Array.from(host.querySelectorAll('button')).find(button => button.textContent === label)!.click());
+  switchList('Archive');
+  expect(host.textContent).toContain('Older role');
+  expect(host.textContent).not.toContain('Current role');
+  expect(host.textContent).not.toContain('Duplicate applications blocked');
+  switchList('Applied links');
+  expect(host.textContent).toContain('Older role');
+  expect(host.textContent).not.toContain('Current role');
+  const history = host.querySelector<HTMLSelectElement>('[aria-label="Applied link history"]')!;
+  act(() => {
+    history.value = 'active';
     history.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  selectHistory('archived');
-  expect(host.textContent).toContain('Older role');
-  expect(host.textContent).not.toContain('Current role');
-  expect(host.querySelector('[aria-label="Duplicate applications blocked"]')).toBeNull();
-  act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Audit Log'))!.click());
-  expect(host.textContent).toContain('Older role');
-  expect(host.textContent).not.toContain('Current role');
-  selectHistory('active');
   expect(host.textContent).toContain('Current role');
   expect(host.textContent).not.toContain('Older role');
+});
+
+it('reveals and focuses the exact linked attempt among identical roles, including archived and deleted records', async () => {
+  const job = JobSchema.parse({ company: 'Example', title: 'Designer', url: 'https://example.test/role', dedupeKey: 'role' });
+  const apps = ['earlier/attempt', 'active-attempt'].map((id, index) => ApplicationSchema.parse({
+    id, jobId: job.id, status: 'submitted', archivedAt: index ? undefined : '2026-08-01'
+  }));
+  vi.spyOn(repository, 'listApplicationAudits').mockResolvedValue([]);
+  const renderRecord = (applicationId: string, applications = apps) => act(async () =>
+    root.render(createElement(ApplicationsView, { jobs: [job], applications, onUpdate: vi.fn(), record: { applicationId } })));
+  await renderRecord('earlier/attempt');
+  expect(document.activeElement?.id).toBe('open-application-earlier/attempt');
+  expect(host.querySelector('[data-application-id="active-attempt"]')).toBeNull();
+  expect(document.getElementById('detail-application-earlier/attempt')?.hidden).toBe(false);
+
+  await renderRecord('active-attempt');
+  const disclosure = document.getElementById('open-application-active-attempt')!;
+  expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+  act(() => disclosure.click());
+  await renderRecord('active-attempt', [...apps]);
+  expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+  await renderRecord('deleted-attempt');
+  expect(host.textContent).toContain('This record is no longer available');
+  expect(host.querySelector('.record-name[aria-expanded="true"]')).toBeNull();
+});
+
+it('loads a linked manual audit by its own ID before displaying the archived link details', async () => {
+  const audit = ApplicationAuditSchema.parse({
+    id: 'applied/details', company: 'Example', title: 'Designer', source: 'manual',
+    url: 'https://example.test/role', canonicalUrl: 'https://example.test/role', archivedAt: '2026-08-01'
+  });
+  let finish!: (records: typeof audit[]) => void;
+  vi.spyOn(repository, 'listApplicationAudits').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => root.render(createElement(ApplicationsView, {
+    jobs: [], applications: [], onUpdate: vi.fn(), record: { auditId: audit.id }
+  })));
+  expect(host.textContent).toContain('Loading applied links');
+  expect(host.textContent).not.toContain('no longer available');
+  await act(async () => finish([audit, { ...audit, id: 'same-title', archivedAt: undefined }]));
+  expect(document.activeElement?.id).toBe('open-audit-applied/details');
+  expect(host.querySelector<HTMLSelectElement>('[aria-label="Applied link history"]')?.value).toBe('archive');
+  expect(host.querySelector('[data-audit-id="same-title"]')).toBeNull();
+  expect(document.getElementById('detail-audit-applied/details')?.textContent).toContain('example.test');
 });
 
 it.each(['tracker', 'manual link'])('refreshes an open dashboard when a %s submission reaches 90 days', async source => {
@@ -77,21 +121,27 @@ it.each(['tracker', 'manual link'])('refreshes an open dashboard when a %s submi
   expect(refresh).toHaveBeenCalledTimes(1);
 });
 
-it.each([true, false])('only enables the popup action after a clear submission check (duplicate = %s)', async isDuplicate => {
+it.each([true, false])('only offers autofill after checking the job and links a duplicate to its exact record (duplicate = %s)', async isDuplicate => {
   const url = 'https://example.com/jobs/engineering';
-  vi.stubGlobal('chrome', {
-    ...chrome,
-    tabs: { ...chrome.tabs, query: (_query: unknown, callback: Function) => callback([{ id: 1, url }]) }
-  });
-  vi.spyOn(repository, 'listApplications').mockResolvedValue([]);
-  let complete!: (result: { isDuplicate: boolean }) => void;
+  vi.spyOn(chrome.tabs, 'query').mockResolvedValue([{ id: 1, url } as chrome.tabs.Tab]);
+  vi.spyOn(chrome.tabs, 'sendMessage').mockResolvedValue({ success: true, detection: { pageType: 'application' } });
+  const application = ApplicationSchema.parse({ jobId: 'job-id', id: 'submission-042', status: 'submitted', submittedAt: new Date().toISOString() });
+  let complete!: (result: { isDuplicate: boolean; application?: typeof application }) => void;
   const check = vi.spyOn(repository, 'checkDuplicateApplication').mockImplementation(() =>
     new Promise(resolve => { complete = resolve; }));
   await act(async () => root.render(createElement(Popup)));
-  expect(check).toHaveBeenCalledWith({ url });
-  const prefill = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Prefill Application'))!;
-  expect(prefill.disabled).toBe(true);
-  await act(async () => complete({ isDuplicate }));
-  expect(prefill.disabled).toBe(isDuplicate);
+  expect(check).toHaveBeenCalledWith(expect.objectContaining({ url }));
+  expect(host.querySelector<HTMLButtonElement>('button.popup-primary')?.disabled).toBe(true);
+  await act(async () => complete({ isDuplicate, application: isDuplicate ? application : undefined }));
+  const prefill = host.querySelector<HTMLButtonElement>('button.popup-primary');
+  if (isDuplicate) {
+    expect(prefill).toBeNull();
+    const link = host.querySelector<HTMLAnchorElement>('a.popup-primary')!;
+    expect(link.textContent?.trim()).toBe('View application');
+    expect(new URL(link.href).searchParams.get('applicationId')).toBe(application.id);
+  } else {
+    expect(prefill?.textContent?.trim()).toBe('Fill application');
+    expect(prefill?.disabled).toBe(false);
+  }
   expect(host.querySelector('[role="status"]')?.textContent?.includes('Already submitted') ?? false).toBe(isDuplicate);
 });

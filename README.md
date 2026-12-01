@@ -39,7 +39,7 @@ Rules for that copy:
 
 - **First install:** profile, answers and resume are copied from the bundle.
 - **Later builds:** after you rebuild and reload the extension, the profile is re-copied **only if you have not edited it in the dashboard since the last sync**. Bundled answers are always updated (by their `ans_N` id); answers you taught Odos on pages are never touched.
-- **When they differ:** the dashboard shows a blue banner, "Odos is not using your latest config files", listing what differs, with a **Reload from YAML** button. That button overwrites the stored profile with the YAML version (uploaded resumes are kept).
+- **When they differ:** the dashboard lists the differences on **Profile**, **Saved answers** and **Settings**, with a **Reload from YAML** button. That button overwrites the stored profile with the YAML version (uploaded resumes are kept).
 
 If Odos fills old or missing values, this is the first thing to check.
 
@@ -115,21 +115,21 @@ Refreshing the extension alone is **not** enough. Do all four steps, in order:
 1. **Rebuild:** `npm run build`. Chrome runs what is in `extension/dist`, which only changes when you build.
 2. **Reload the extension:** on `chrome://extensions`, click the circular arrow on the Odos card. Confirm the build id in the version matches the build you just ran.
 3. **Reload the application tab** (Cmd/Ctrl+R). Tabs opened before the reload keep running the old content script, or none at all.
-4. **If you changed YAML:** open the dashboard. If the blue banner appears, click **Reload from YAML**.
+4. **If you changed YAML:** open **Dashboard → Settings → Configuration files** and select **Reload from YAML** to use the updated files.
 
-The review panel's subtitle also shows `build <id>`. If it shows a different id than your last build, Chrome is running old code.
+Open **Review tools** in the review panel to see its `build <id>`. If it shows a different id than your last build, Chrome is running old code.
 
 ---
 
 ## 4. Using Odos on an application
 
 1. Open the **application form itself** (the page with the inputs), not the job description.
-2. Click the Odos toolbar icon, then **Run Odos**, or press **Alt+Shift+O**.
+2. Open the Odos toolbar popup, check the role and employer, and select **Fill application**. The keyboard shortcut is **Alt+Shift+O**.
 3. Odos scans the active step, preserves existing answers, fills known fields and checks for questions revealed by those answers.
-4. The review panel opens at the bottom right. **Ready** includes confirmed answers and values already on the form. **Needs Review** lists unanswered questions and values the form failed to retain. Select a question to find it on the form. On supported controls, **Fill** enters an answer and **Fill & remember** also saves it for the application, employer or all applications.
-5. Review the whole form and submit it yourself. Then click **Mark Submitted** (Odos also detects most confirmation pages on its own).
+4. The on-page panel lists changed answers and unfamiliar questions first. Select **Go to question** to focus the employer’s field. On supported fields, expand **Answer in Odos** to fill or remember an answer. Expand **View verified answers** to inspect answers already checked.
+5. Review the form and submit it yourself. Odos recognizes most confirmation pages. To record a submission manually, select **Already submitted? Record it** in the panel or under **Review tools**. The saved receipt offers **View application**.
 
-When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
+When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. Select **View application** in the marker or popup to open the matching record, including a manually logged applied link. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
 
 ### Multi-page applications
 
@@ -149,15 +149,15 @@ Turn automatic page advance off, or change the page limit, in **Dashboard → Se
 
 ### Greenhouse, Lever and Ashby
 
-On these single-page applications, **Needs Review** lists unfamiliar questions, including questions that appear after you choose an answer. If the employer changes an answer, the panel shows what Odos intended and what the form now contains. Correct it on the form or choose **Use the current answer**. For a widget whose answer Odos cannot read, check the selection on the employer's form and confirm that question in the panel.
+On these single-page applications, the review panel lists unfamiliar questions, including questions that appear after you choose an answer. If the employer changes an answer, the panel shows what Odos intended and what the form now contains. Correct it on the form or choose **Use the current answer**. For a widget whose answer Odos cannot read, check the selection on the employer's form and confirm that question in the panel.
 
 Select **Recheck answers** after reviewing the questions. You can leave optional questions blank. When you click the employer's **Submit** button with review active, Odos reads the form again. If an answer changed or a required question appeared, the panel identifies what needs attention before you try again.
 
 Embedded forms (a company careers page with a Greenhouse or Lever form inside an iframe) are handled: only the frame that holds the form is filled.
 
-On Workday, choose the résumé or cover letter for this application in the panel, then attach that file through Workday’s upload control. Essay drafts appear for editing when Odos has relevant saved material. On unsupported forms, **Copy from profile** in the popup lets you copy an individual saved detail.
+On Workday, expand **Application documents** in the panel to choose a saved résumé or cover letter, then attach that file through Workday’s upload control. Essay drafts appear for editing when Odos has relevant saved material. On unsupported forms, **Copy from profile** in the popup lets you copy an individual saved detail.
 
-On a careers site outside the built-in list, the first **Run Odos** click injects Odos into the tab and runs it. Pages Chrome protects (`chrome://`, the Web Store) cannot be filled.
+On a careers site outside the built-in list, **Try autofill** checks the tab for an application form. Pages Chrome protects (`chrome://`, the Web Store) cannot be filled.
 
 ---
 
@@ -166,10 +166,10 @@ On a careers site outside the built-in list, the first **Run Odos** click inject
 Odos learns from answers you give, in three ways:
 
 - **On the page:** answer a question Odos left blank (or fix one marked "to check"). The panel shows **Remember for next time?** with that question and your answer. Click ✓ to save, ✕ to ignore.
-- **In the panel:** use **Fill & remember** on a needs-review row.
-- **On submit:** **Mark Submitted** offers to save every answer you typed by hand. If the panel was closed when the confirmation page appeared, those answers are saved as drafts with autofill off.
+- **In the panel:** expand **Answer in Odos**, choose where to reuse the answer, and select **Fill & remember**.
+- **On submit:** the saved submission receipt lets you select hand-entered answers to remember. If the panel was closed when the confirmation page appeared, those answers are saved as drafts with autofill off.
 
-Saved answers appear in **Dashboard → Answers**, where you can edit their phrasings, change the answer, or turn autofill on or off.
+Saved answers appear in **Dashboard → Saved answers**, where you can edit their phrasings, change the answer, or turn autofill on or off.
 
 ---
 
@@ -178,7 +178,7 @@ Saved answers appear in **Dashboard → Answers**, where you can edit their phra
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Nothing changes after editing code | Not rebuilt, or tab not reloaded | Section 3, all four steps |
-| Old name, email, school or job filled | Stored profile older than YAML | Dashboard banner → **Reload from YAML** |
+| Old name, email, school or job filled | Stored profile older than YAML | Dashboard → Settings → Configuration files → **Reload from YAML** |
 | Resume never attached | Resume not in the stored profile, or the site is Workday | Check Dashboard → Profile → Resumes. Workday uploads must be done by hand (Workday breaks on scripted uploads) |
 | "No application form found in this tab" | You are on the job description, or the form has not loaded | Open the application page, wait for it to load, run again |
 | "Odos cannot run on this page" | A browser-protected page | Use a normal tab |
@@ -197,7 +197,7 @@ Saved answers appear in **Dashboard → Answers**, where you can edit their phra
 1. Open DevTools (Cmd+Option+I / Ctrl+Shift+I) → **Console**, set the level filter to include **Verbose**.
 2. Run Odos.
 3. Expand `[Odos] run diagnostics — build …`: a table of every field with its question text, type, status, reason and value. `[Odos:combobox]` lines show each dropdown step (opened, typed, pressed Enter, which list it read, what it clicked).
-4. In the panel, **Copy diagnostics** puts the same report on your clipboard.
+4. In the panel, **Review tools → Copy diagnostics** puts the same report on your clipboard.
 
 The `reason` column explains each outcome:
 
@@ -210,7 +210,7 @@ The `reason` column explains each outcome:
 | `selection_not_confirmed` | Odos clicked an option but the widget did not show it |
 | `workday_upload_requires_human` | Workday resume upload, by design |
 
-Multi-page runs also print a status line per page. The panel's page box gives the stop reason in plain words.
+Multi-page runs also print a status line per page. The panel explains the stop reason alongside its next action.
 
 **Offline, from a saved page:** save the application page (File → Save Page As → "Webpage, HTML only"), then:
 
@@ -232,7 +232,7 @@ This prints the adapter Odos picks and, for every field, the question text it re
 | Workday | host, `data-automation-id` markers | multi: footer "Save and Continue", stops at Review | Prompt typeaheads that search on Enter, "+ Add" sections. Resume upload is manual |
 | Anything else | Generic adapter | multi: buttons labelled Next / Continue | Any page that looks like an application form |
 
-Content scripts load automatically on Greenhouse, Lever, Ashby and Workday hosts. Elsewhere, Odos is injected when you click **Run Odos**.
+Content scripts load automatically on Greenhouse, Lever, Ashby and Workday hosts. On other sites, select **Try autofill** in the popup to check the current page.
 
 ---
 

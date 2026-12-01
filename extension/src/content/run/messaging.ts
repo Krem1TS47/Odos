@@ -106,6 +106,11 @@ export async function logSubmission(payload: { applicationId: string; submittedA
   return (await send({ type: 'LOG_SUBMISSION', payload })).success;
 }
 
+export async function openSubmittedApplication(applicationId?: string): Promise<void> {
+  const result = await send({ type: 'OPEN_SUBMITTED_APPLICATION', applicationId });
+  if (!result.success) throw new Error(result.error || 'Could not open the application.');
+}
+
 export async function saveAnswer(input: { question: string; answer: string; scope?: AnswerScope; answerId?: string; autoFill?: boolean }): Promise<boolean> {
   const resp = await send({ type: 'SAVE_ANSWER', payload: input });
   if (!resp.success) console.warn('[Odos] Could not save answer:', resp.error);

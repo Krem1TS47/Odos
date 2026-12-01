@@ -4,6 +4,8 @@
  */
 
 import { detectAts } from '../detect';
+import { postingHeadings } from '../detect/postingHeadings';
+import { hostsEmbeddedAtsForm } from './adapters';
 import { BUILD_ID } from '../core/buildInfo';
 import { installSubmittedJobGuard } from './submittedJobGuard';
 import type * as ReviewModule from './ui/panel';
@@ -59,9 +61,21 @@ function registerMessageListener(): void {
     }
 
     if (message.type === 'GET_DETECTION') {
-      if (window.top !== window && !looksLikeApplicationForm(document)) return false;
+      const hasForm = looksLikeApplicationForm(document);
+      if (!hasForm && (window.top !== window || hostsEmbeddedAtsForm(document))) return false;
       try {
-        sendResponse({ success: true, detection: detectAts(window.location.href, document) });
+        const postingUrl = window.location.href;
+        const detection = detectAts(postingUrl, document);
+        if (hasForm) detection.pageType = 'application';
+        const labels = postingHeadings(document, detection.ats);
+        if (labels.title || labels.company) {
+          detection.jobPosting = {
+            ...detection.jobPosting,
+            title: detection.jobPosting?.title || labels.title || undefined,
+            company: detection.jobPosting?.company || labels.company || undefined
+          };
+        }
+        sendResponse({ success: true, detection, postingUrl });
       } catch (err: any) {
         sendResponse({ success: false, error: err.message });
       }

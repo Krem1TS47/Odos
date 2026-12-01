@@ -1,6 +1,6 @@
 import { isSameJobUrl } from '../core/dedupe';
 import { SUBMISSION_RETENTION_MS, SUBMISSION_REVISION_KEY } from '../core/submissionRetention';
-import { getSubmissionMarker } from './run/messaging';
+import { getSubmissionMarker, openSubmittedApplication } from './run/messaging';
 
 const CONTROL = 'a[href],button,input[type="submit"],input[type="image"],input[type="button"],[role="button"],[role="link"]';
 const ATS_APPLY = '[data-automation-id="adventureButton"],[data-automation-id="jobPostingApplyButton"],[data-automation-id="applyButton"],[data-qa="btn-apply"]';
@@ -54,21 +54,34 @@ export function installSubmittedJobGuard(lookup = getSubmissionMarker, onBlocked
   let renderQueued = false;
   const marked = new Map<Element, string | null>();
 
-  function showMarker(text: string) {
+  function showMarker(text: string, hasRecord = false) {
     if (!marker) {
       marker = document.createElement('div');
       marker.id = 'odos-submitted-marker';
       marker.setAttribute('role', 'status');
-      marker.style.cssText = 'all:initial;position:fixed;inset:auto 16px 16px auto;z-index:2147483647;pointer-events:none;padding:6px 10px;border:1px solid #a7c5b8;border-radius:999px;background:#f1faf4;color:#21563b;font:600 12px/1.4 system-ui,sans-serif;box-shadow:0 1px 4px #0002';
+      marker.style.cssText = 'all:initial;position:fixed;inset:auto auto 16px 16px;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid #c9d9d1;border-radius:10px;background:#fff;color:#176452;font:600 12px/1.5 system-ui,sans-serif;box-shadow:0 2px 8px #30233718';
+      const label = document.createElement('span');
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.textContent = 'View application';
+      view.style.cssText = 'all:revert;cursor:pointer;border:0;background:transparent;padding:4px 2px;color:#653a6a;font:inherit;text-decoration:underline;text-underline-offset:3px';
+      view.addEventListener('click', async event => {
+        if (!event.isTrusted || url !== location.href || expires <= Date.now()) return;
+        try { await openSubmittedApplication(); }
+        catch { label.textContent = 'Could not open application. Try again.'; }
+      });
+      marker.append(label, view);
     }
-    if (marker.textContent !== text) marker.textContent = text;
+    const label = marker.firstElementChild!;
+    if (label.textContent !== text) label.textContent = text;
+    (marker.lastElementChild as HTMLButtonElement).hidden = !hasRecord;
     if (!marker.isConnected) document.body?.appendChild(marker);
   }
 
   function render() {
     renderQueued = false;
     const active = expires > Date.now();
-    if (!active) marker?.remove();
+    if (!active || document.getElementById('odos-review-panel-host')?.hasAttribute('data-odos-receipt')) marker?.remove();
     else if (document.body && marker && !marker.isConnected) document.body.appendChild(marker);
     const actions = new Set(active ? Array.from(document.querySelectorAll(CONTROL)).filter(applicationAction) : []);
     for (const [el, prior] of marked) {
@@ -107,7 +120,7 @@ export function installSubmittedJobGuard(lookup = getSubmissionMarker, onBlocked
     clearTimeout(timer);
     expires = end;
     if (at && end > Date.now()) {
-      showMarker('✓ Already submitted · ' + new Date(at).toLocaleDateString());
+      showMarker('✓ Already submitted · ' + new Date(at).toLocaleDateString(), true);
       onBlocked?.();
       // Browsers limit a single timer to about 24 days.
       timer = setTimeout(() => void refresh(), Math.min(end - Date.now(), 2_147_000_000));
@@ -143,7 +156,7 @@ export function installSubmittedJobGuard(lookup = getSubmissionMarker, onBlocked
   };
   const onFocus = () => { if (document.visibilityState !== 'hidden') void refresh(); };
   const observer = new MutationObserver(onMutation);
-  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'aria-label', 'type'] });
+  observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'aria-label', 'type', 'data-odos-receipt'] });
   const events = ['click', 'auxclick', 'submit', 'keydown'];
   for (const type of events) window.addEventListener(type, intercept, true);
   window.addEventListener('popstate', routeChanged);

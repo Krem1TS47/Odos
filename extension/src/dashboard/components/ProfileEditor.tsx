@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import { documentRoleLabel } from '../../core/applicationDocuments';
 import { DocumentRole, DocumentRoleSchema, Profile } from '../../core/models';
 import { repository } from '../../core/storage/repository';
-import { Plus, Trash2, FileText, Check } from 'lucide-react';
+import { Plus, Trash2, FileText } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card';
+import { CardContent } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 
 interface Props {
@@ -17,8 +17,14 @@ interface Props {
 
 export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
   const [uploadRole, setUploadRole] = useState<DocumentRole>('resume');
-  const [formData, setFormData] = useState<Profile>(profile);
+  const [draft, setDraft] = useState<Profile | null>(null);
+  const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const formData = draft || profile;
+  const setFormData = (value: React.SetStateAction<Profile>) => {
+    setSaveStatus(null);
+    setDraft(current => typeof value === 'function' ? value(current || profile) : value);
+  };
 
   const handleContactChange = (field: keyof Profile['contact'], value: string) => {
     setFormData((prev) => {
@@ -56,12 +62,16 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
 
   const handleSave = async () => {
     try {
+      setSaving(true);
       await repository.saveProfileDetails(formData);
+      await onUpdate();
+      setDraft(current => current === formData ? null : current);
       setSaveStatus('Profile saved successfully');
       setTimeout(() => setSaveStatus(null), 2500);
-      onUpdate();
     } catch (err: any) {
       alert('Error saving profile: ' + err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -143,13 +153,10 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="profile-editor">
       {/* Contact Section */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-base font-semibold">Contact Information</CardTitle>
-          <CardDescription>Primary personal and contact details used across ATS adapters.</CardDescription>
-        </CardHeader>
+      <details className="profile-section" open>
+        <summary>Contact Information</summary>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -246,14 +253,11 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
             </div>
           </div>
         </CardContent>
-      </Card>
+      </details>
 
       {/* Address */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-base font-semibold">Address</CardTitle>
-          <CardDescription>Structured address used for street, city, state, postal code and country fields.</CardDescription>
-        </CardHeader>
+      <details className="profile-section">
+        <summary>Address</summary>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2 space-y-1.5">
@@ -282,14 +286,11 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
             </div>
           </div>
         </CardContent>
-      </Card>
+      </details>
 
       {/* Preferences */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-base font-semibold">Availability &amp; Preferences</CardTitle>
-          <CardDescription>Answers for start date, notice period, experience, relocation and salary questions.</CardDescription>
-        </CardHeader>
+      <details className="profile-section">
+        <summary>Availability &amp; Preferences</summary>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -327,14 +328,11 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
             </div>
           </div>
         </CardContent>
-      </Card>
+      </details>
 
       {/* Work Authorization */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-base font-semibold">Work Authorization</CardTitle>
-          <CardDescription>Legal eligibility and visa sponsorship preferences.</CardDescription>
-        </CardHeader>
+      <details className="profile-section">
+        <summary>Work Authorization</summary>
         <CardContent className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="auth-countries">Authorized Countries (comma-separated)</Label>
@@ -365,15 +363,12 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
             </select>
           </div>
         </CardContent>
-      </Card>
+      </details>
 
       {/* Resumes */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="flex flex-row items-center justify-between pb-4">
-          <div>
-            <CardTitle className="text-base font-semibold">Application documents</CardTitle>
-            <CardDescription>Save PDFs to choose from when applying.</CardDescription>
-          </div>
+      <details className="profile-section">
+        <summary>Application documents</summary>
+        <div className="profile-section-actions">
           <label className="text-xs">
             Document type
             <select value={uploadRole} onChange={e => setUploadRole(e.target.value as DocumentRole)} className="ml-2 rounded border bg-background p-1">
@@ -386,9 +381,9 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                 <Plus className="h-3.5 w-3.5" /> Upload PDF
               </span>
             </Button>
-            <input type="file" accept=".pdf" className="hidden" onChange={handleResumeUpload} />
+            <input type="file" accept=".pdf" className="sr-only" aria-label="Upload PDF" onChange={handleResumeUpload} />
           </label>
-        </CardHeader>
+        </div>
         <CardContent>
           {profile.resumes.length === 0 ? (
             <p className="text-xs text-muted-foreground italic">No documents uploaded yet.</p>
@@ -437,25 +432,23 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
             </div>
           )}
         </CardContent>
-      </Card>
+      </details>
 
       {/* Education */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="flex flex-row items-center justify-between pb-4">
-          <div>
-            <CardTitle className="text-base font-semibold">Education</CardTitle>
-            <CardDescription>Degrees, schools, and academic background.</CardDescription>
-          </div>
+      <details className="profile-section">
+        <summary>Education</summary>
+        <div className="profile-section-actions">
           <Button variant="outline" size="sm" onClick={addEducation} className="gap-1.5">
             <Plus className="h-3.5 w-3.5" /> Add School
           </Button>
-        </CardHeader>
+        </div>
         <CardContent className="space-y-3">
           {formData.education.map((edu, idx) => (
             <div key={edu.id} className="rounded-lg border border-border bg-muted/30 p-3.5 relative">
               <Button
                 variant="ghost"
                 size="icon"
+                aria-label={"Remove school " + (edu.school || String(idx + 1))}
                 onClick={() => removeEducation(edu.id)}
                 className="absolute right-2 top-2 h-6 w-6 text-muted-foreground hover:text-destructive"
               >
@@ -469,7 +462,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                     value={edu.school}
                     onChange={(e) => {
                       const updated = [...formData.education];
-                      updated[idx].school = e.target.value;
+                      updated[idx] = { ...updated[idx], school: e.target.value };
                       setFormData({ ...formData, education: updated });
                     }}
                     className="h-8 text-xs"
@@ -482,7 +475,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                     value={edu.degree}
                     onChange={(e) => {
                       const updated = [...formData.education];
-                      updated[idx].degree = e.target.value;
+                      updated[idx] = { ...updated[idx], degree: e.target.value };
                       setFormData({ ...formData, education: updated });
                     }}
                     className="h-8 text-xs"
@@ -495,7 +488,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                     value={edu.field}
                     onChange={(e) => {
                       const updated = [...formData.education];
-                      updated[idx].field = e.target.value;
+                      updated[idx] = { ...updated[idx], field: e.target.value };
                       setFormData({ ...formData, education: updated });
                     }}
                     className="h-8 text-xs"
@@ -503,39 +496,37 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[11px]">Start (YYYY-MM)</Label>
-                  <Input type="text" value={edu.startDate} onChange={(e) => { const updated = [...formData.education]; updated[idx].startDate = e.target.value; setFormData({ ...formData, education: updated }); }} className="h-8 text-xs" />
+                  <Input type="text" value={edu.startDate} onChange={(e) => { const updated = [...formData.education]; updated[idx] = { ...updated[idx], startDate: e.target.value }; setFormData({ ...formData, education: updated }); }} className="h-8 text-xs" />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[11px]">End (YYYY-MM)</Label>
-                  <Input type="text" value={edu.endDate} onChange={(e) => { const updated = [...formData.education]; updated[idx].endDate = e.target.value; setFormData({ ...formData, education: updated }); }} className="h-8 text-xs" />
+                  <Input type="text" value={edu.endDate} onChange={(e) => { const updated = [...formData.education]; updated[idx] = { ...updated[idx], endDate: e.target.value }; setFormData({ ...formData, education: updated }); }} className="h-8 text-xs" />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[11px]">GPA</Label>
-                  <Input type="text" value={edu.gpa} onChange={(e) => { const updated = [...formData.education]; updated[idx].gpa = e.target.value; setFormData({ ...formData, education: updated }); }} className="h-8 text-xs" />
+                  <Input type="text" value={edu.gpa} onChange={(e) => { const updated = [...formData.education]; updated[idx] = { ...updated[idx], gpa: e.target.value }; setFormData({ ...formData, education: updated }); }} className="h-8 text-xs" />
                 </div>
               </div>
             </div>
           ))}
         </CardContent>
-      </Card>
+      </details>
 
       {/* Experience */}
-      <Card className="border-border bg-card shadow-sm">
-        <CardHeader className="flex flex-row items-center justify-between pb-4">
-          <div>
-            <CardTitle className="text-base font-semibold">Experience</CardTitle>
-            <CardDescription>Professional roles and employment history.</CardDescription>
-          </div>
+      <details className="profile-section">
+        <summary>Experience</summary>
+        <div className="profile-section-actions">
           <Button variant="outline" size="sm" onClick={addExperience} className="gap-1.5">
             <Plus className="h-3.5 w-3.5" /> Add Experience
           </Button>
-        </CardHeader>
+        </div>
         <CardContent className="space-y-3">
           {formData.experience.map((exp, idx) => (
             <div key={exp.id} className="rounded-lg border border-border bg-muted/30 p-3.5 relative">
               <Button
                 variant="ghost"
                 size="icon"
+                aria-label={"Remove experience " + (exp.company || String(idx + 1))}
                 onClick={() => removeExperience(exp.id)}
                 className="absolute right-2 top-2 h-6 w-6 text-muted-foreground hover:text-destructive"
               >
@@ -549,7 +540,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                     value={exp.company}
                     onChange={(e) => {
                       const updated = [...formData.experience];
-                      updated[idx].company = e.target.value;
+                      updated[idx] = { ...updated[idx], company: e.target.value };
                       setFormData({ ...formData, experience: updated });
                     }}
                     className="h-8 text-xs"
@@ -562,7 +553,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                     value={exp.title}
                     onChange={(e) => {
                       const updated = [...formData.experience];
-                      updated[idx].title = e.target.value;
+                      updated[idx] = { ...updated[idx], title: e.target.value };
                       setFormData({ ...formData, experience: updated });
                     }}
                     className="h-8 text-xs"
@@ -570,18 +561,18 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[11px]">Start (YYYY-MM)</Label>
-                  <Input type="text" value={exp.startDate} onChange={(e) => { const updated = [...formData.experience]; updated[idx].startDate = e.target.value; setFormData({ ...formData, experience: updated }); }} className="h-8 text-xs" />
+                  <Input type="text" value={exp.startDate} onChange={(e) => { const updated = [...formData.experience]; updated[idx] = { ...updated[idx], startDate: e.target.value }; setFormData({ ...formData, experience: updated }); }} className="h-8 text-xs" />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[11px]">End (YYYY-MM)</Label>
-                  <Input type="text" value={exp.endDate} disabled={exp.isCurrent} onChange={(e) => { const updated = [...formData.experience]; updated[idx].endDate = e.target.value; setFormData({ ...formData, experience: updated }); }} className="h-8 text-xs" />
+                  <Input type="text" value={exp.endDate} disabled={exp.isCurrent} onChange={(e) => { const updated = [...formData.experience]; updated[idx] = { ...updated[idx], endDate: e.target.value }; setFormData({ ...formData, experience: updated }); }} className="h-8 text-xs" />
                 </div>
                 <div className="md:col-span-2 flex items-center gap-2 pt-1">
                   <input
                     type="checkbox"
                     id={`exp-current-${exp.id}`}
                     checked={exp.isCurrent}
-                    onChange={(e) => { const updated = [...formData.experience]; updated[idx].isCurrent = e.target.checked; setFormData({ ...formData, experience: updated }); }}
+                    onChange={(e) => { const updated = [...formData.experience]; updated[idx] = { ...updated[idx], isCurrent: e.target.checked }; setFormData({ ...formData, experience: updated }); }}
                     className="h-4 w-4 rounded border-input"
                   />
                   <Label htmlFor={`exp-current-${exp.id}`} className="text-[11px] font-normal cursor-pointer">I currently work here</Label>
@@ -590,18 +581,11 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
             </div>
           ))}
         </CardContent>
-      </Card>
+      </details>
 
-      {/* Save Bottom Bar */}
-      <div className="flex items-center justify-between pt-2">
-        {saveStatus ? (
-          <div className="flex items-center gap-1.5 text-xs text-foreground bg-muted border border-border px-2.5 py-1 rounded-md">
-            <Check className="h-3.5 w-3.5" /> {saveStatus}
-          </div>
-        ) : <div />}
-        <Button onClick={handleSave} className="px-5 font-medium">
-          Save Changes
-        </Button>
+      <div className="profile-save">
+        <span role="status">{draft ? 'Unsaved changes' : (saveStatus || 'All changes saved')}</span>
+        <Button onClick={handleSave} disabled={saving || !draft}>{saving ? 'Saving…' : 'Save changes'}</Button>
       </div>
     </div>
   );

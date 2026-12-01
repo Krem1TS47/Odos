@@ -1,3 +1,4 @@
+import { postingHeadings } from '../../detect/postingHeadings';
 import { hasApplicationConfirmation } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
@@ -32,17 +33,7 @@ export class LeverAdapter implements AtsAdapter {
   }
 
   extractJob(doc: Document, url: URL): Partial<Job> {
-    // 1. Company
-    let company = '';
-    const companyEl = doc.querySelector(
-      '.main-header-logo img, .company-name, [data-qa="company-name"]'
-    );
-    if (companyEl instanceof HTMLImageElement && companyEl.alt) {
-      company = companyEl.alt.replace(/ logo$/i, '').trim();
-    } else if (companyEl?.textContent) {
-      company = companyEl.textContent.trim().replace(/^at\s+/i, '').trim();
-    }
-
+    let { title, company } = postingHeadings(doc, this.id);
     if (!company) {
       // Parse from title "Role - Company" or URL path /<company>/<uuid>
       const rawTitle = doc.title || '';
@@ -59,12 +50,7 @@ export class LeverAdapter implements AtsAdapter {
       }
     }
 
-    // 2. Title
-    let title = '';
-    const titleEl = doc.querySelector('.posting-headline h2, h2, h1');
-    if (titleEl?.textContent) {
-      title = titleEl.textContent.trim();
-    } else {
+    if (!title) {
       const rawTitle = doc.title || '';
       const match = rawTitle.match(/^([^-|–—]+)\s*[-|–—]\s*(.+)$/);
       if (match) {

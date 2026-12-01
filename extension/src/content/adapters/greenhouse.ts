@@ -1,3 +1,4 @@
+import { postingHeadings } from '../../detect/postingHeadings';
 import { hasApplicationConfirmation } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
@@ -64,12 +65,8 @@ export class GreenhouseAdapter implements AtsAdapter {
   }
 
   extractJob(doc: Document, url: URL): Partial<Job> {
-    // 1. Company
-    let company = '';
-    const companyEl = doc.querySelector('.company-name, #header .company-name, .job-company');
-    if (companyEl?.textContent) {
-      company = companyEl.textContent.trim().replace(/^at\s+/i, '').trim();
-    } else {
+    let { title, company } = postingHeadings(doc, this.id);
+    if (!company) {
       // Check document title "Role at Company"
       const titleMatch = (doc.title || '').match(/\s+(?:at|@)\s+([^–—|-]+)$/i);
       if (titleMatch) {
@@ -84,12 +81,7 @@ export class GreenhouseAdapter implements AtsAdapter {
       }
     }
 
-    // 2. Title
-    let title = '';
-    const titleEl = doc.querySelector('.app-title, #header h1, h1.job-title, h1.section-header, h1');
-    if (titleEl?.textContent) {
-      title = titleEl.textContent.trim();
-    } else {
+    if (!title) {
       // Fallback to page title (e.g. "Software Engineer at Acme")
       const rawTitle = doc.title || '';
       const match = rawTitle.match(/^(.*?)\s+(?:at|@)\s+(.*?)(?:\s*[-|–—:]\s*.*)?$/i);

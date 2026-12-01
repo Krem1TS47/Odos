@@ -1,0 +1,2927 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Odos · Interface design preview</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f2eeeb;
+        color: #231f26;
+        font:
+          15px/1.45 Inter,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      .study {
+        max-width: 1312px;
+        margin-inline: auto;
+        padding: 0 clamp(12px, 3vw, 48px);
+      }
+      .study-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-block: 22px;
+      }
+      .study-title {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin: 0;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .study-word {
+        font:
+          30px/1 Georgia,
+          serif;
+        letter-spacing: -1.9px;
+      }
+      .study-label {
+        color: #615962;
+        border-left: 1px solid #bfb5be;
+        padding-left: 12px;
+      }
+      .study-nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px;
+        border: 1px solid #d2c9ce;
+        background: #faf8f7;
+        border-radius: 10px;
+        padding: 3px;
+      }
+      .study-nav a {
+        color: #524954;
+        text-decoration: none;
+        padding: 7px 14px;
+        min-height: 34px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 7px;
+        font-size: 13px;
+        font-weight: 550;
+        white-space: nowrap;
+      }
+      .study-nav a:hover {
+        background: #eae4e9;
+        color: #302337;
+      }
+      .study-nav a[aria-current="page"] {
+        background: #302337;
+        color: white;
+        font-weight: 650;
+      }
+      .study :is(a, button, summary, input, select, textarea):focus-visible {
+        outline: 3px solid #6d386d;
+        outline-offset: 3px;
+      }
+      .surface[hidden] {
+        display: none !important;
+      }
+      .surface {
+        min-width: 0;
+      }
+      .surface:focus {
+        outline: 0;
+      }
+      #dashboard {
+        border: 1px solid #d4cbd1;
+        border-radius: 15px;
+        overflow: hidden;
+        box-shadow: 0 8px 32px #3023370d;
+      }
+      #panel {
+        padding: clamp(14px, 2.5vw, 36px);
+        border: 1px solid #d4cbd1;
+        border-radius: 15px;
+        background: #eae5e2;
+      }
+      .study-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+        color: #615962;
+        padding: 16px 2px 24px;
+      }
+      .study-footer a {
+        color: #653a6a;
+        text-underline-offset: 3px;
+      }
+      .skip {
+        position: absolute;
+        left: 12px;
+        top: 2px;
+        padding: 8px;
+        transform: translateY(-200%);
+        background: white;
+        color: #302337;
+        z-index: 5;
+      }
+      .skip:focus {
+        transform: none;
+      }
+      @media (max-width: 650px) {
+        .study-header {
+          align-items: flex-start;
+          flex-direction: column;
+          padding-block: 15px;
+          gap: 14px;
+        }
+        .study-nav {
+          width: 100%;
+        }
+        .study-nav a {
+          flex: 1;
+          padding: 7px 4px;
+          font-size: 12px;
+        }
+        .study-label {
+          font-size: 13px;
+        }
+        #panel {
+          padding: 8px;
+        }
+      }
+      @media (forced-colors: active) {
+        .study-nav a[aria-current="page"],
+        .ds-nav [aria-current="page"] {
+          outline: 2px solid Highlight;
+          text-decoration: underline;
+        }
+        :focus-visible {
+          outline: 3px solid Highlight !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="study">
+      <a class="skip" href="#design-content">Skip to preview</a>
+      <header class="study-header">
+        <h1 class="study-title">
+          <span class="study-word">Odos</span>
+          <span class="study-label">Design preview</span>
+        </h1>
+        <nav class="study-nav" aria-label="Preview screens">
+          <a href="#popup" aria-current="page">Toolbar popup</a>
+          <a href="#panel">On-page review</a>
+          <a href="#dashboard">Dashboard</a>
+        </nav>
+      </header>
+      <main id="design-content" tabindex="-1">
+        <section
+          id="popup"
+          class="surface"
+          aria-label="Toolbar popup"
+          tabindex="-1"
+        >
+          <style>
+            #pop-app {
+              --pp-paper: #f8f6f3;
+              --pp-ink: #231f26;
+              --pp-muted: #615962;
+              --pp-line: #e4dfe1;
+              --pp-accent: #653a6a;
+              --pp-teal: #176452;
+              --pp-amber: #80500e;
+              font:
+                14px/1.5 Inter,
+                -apple-system,
+                BlinkMacSystemFont,
+                "Segoe UI",
+                sans-serif;
+              color: var(--pp-ink);
+              min-width: 0;
+            }
+            #pop-app *,
+            #pop-app *::before,
+            #pop-app *::after {
+              box-sizing: border-box;
+            }
+            #pop-app [hidden] {
+              display: none !important;
+            }
+            #pop-app :is(h2, h3, h4, p) {
+              margin: 0;
+            }
+            #pop-app button,
+            #pop-app select {
+              font: inherit;
+            }
+            #pop-app :is(button, summary, select):focus-visible {
+              outline: 3px solid var(--pp-accent);
+              outline-offset: 3px;
+            }
+            #pop-app .pp-frame {
+              overflow: hidden;
+              border: 1px solid #d5cfd2;
+              border-radius: 14px;
+              background: #eee9e6;
+            }
+            #pop-app .pp-bar {
+              height: 42px;
+              display: flex;
+              align-items: center;
+              gap: 13px;
+              padding: 0 18px;
+              background: #f3f0ed;
+              border-bottom: 1px solid #dcd6d6;
+            }
+            #pop-app .pp-dots {
+              display: flex;
+              gap: 5px;
+              align-items: center;
+            }
+            #pop-app .pp-dots i {
+              width: 7px;
+              height: 7px;
+              background: #b5aaac;
+              border-radius: 50%;
+            }
+            #pop-app .pp-url {
+              font-size: 11px;
+              min-width: 0;
+              flex: 1;
+              background: #e9e4e1;
+              border-radius: 8px;
+              padding: 4px 13px;
+              color: #675d63;
+              overflow: hidden;
+              white-space: nowrap;
+              text-overflow: ellipsis;
+            }
+            #pop-app .pp-pin {
+              display: grid;
+              place-items: center;
+              background: var(--pp-accent);
+              width: 24px;
+              height: 24px;
+              border-radius: 7px;
+              color: white;
+              font:
+                italic bold 17px/1 Georgia,
+                serif;
+            }
+            #pop-app .pp-stage {
+              position: relative;
+              isolation: isolate;
+              display: grid;
+              align-items: start;
+              min-height: 414px;
+              padding: 18px 16px 26px 32px;
+              background: linear-gradient(120deg, #efebe6 4%, #e4dade 100%);
+            }
+            #pop-app .pp-job,
+            #pop-app .pp-window {
+              grid-area: 1 / 1;
+            }
+            #pop-app .pp-job {
+              min-width: 0;
+              align-self: center;
+              max-width: 420px;
+              width: calc(100% - 392px);
+              margin: 0 0 0 clamp(0px, 1.25vw, 18px);
+              color: #433d43;
+            }
+            #pop-app .pp-studio {
+              display: flex;
+              align-items: center;
+              gap: 9px;
+              font-size: 13px;
+              font-weight: 650;
+            }
+            #pop-app .pp-studio-mark {
+              display: inline-grid;
+              place-items: center;
+              width: 25px;
+              height: 25px;
+              border-radius: 50%;
+              background: #514952;
+              color: #fff;
+              font:
+                bold 13px/1 Georgia,
+                serif;
+            }
+            #pop-app .pp-job h2 {
+              font:
+                400 clamp(34px, 4vw, 58px) / 1.02 Georgia,
+                serif;
+              letter-spacing: -0.057em;
+              margin: 28px 0 10px;
+              text-wrap: balance;
+            }
+            #pop-app .pp-meta {
+              font-size: 12px;
+              color: #605861;
+            }
+            #pop-app .pp-job hr {
+              margin: 26px 0 17px;
+              border: 0;
+              height: 1px;
+              background: #c9bfc0;
+            }
+            #pop-app .pp-job h3 {
+              font:
+                600 13px/1.4 Inter,
+                system-ui,
+                sans-serif;
+              margin-bottom: 6px;
+            }
+            #pop-app .pp-job p.pp-description {
+              max-width: 39ch;
+              font-size: 13px;
+              line-height: 1.65;
+              color: #5d545c;
+            }
+            #pop-app .pp-window {
+              position: relative;
+              justify-self: end;
+              width: min(356px, 100%);
+              border: 1px solid #d9d0d8;
+              border-radius: 14px;
+              background: #fff;
+              box-shadow:
+                0 18px 44px -15px #39243b57,
+                0 3px 9px #31253715;
+              overflow: hidden;
+            }
+            #pop-app .pp-head {
+              display: flex;
+              align-items: center;
+              padding: 12px 20px;
+              border-bottom: 1px solid #ebe6e9;
+              background: #fff;
+            }
+            #pop-app .pp-brand {
+              color: #302337;
+              font:
+                normal 28px/1.2 Georgia,
+                serif;
+              letter-spacing: -0.075em;
+            }
+            #pop-app .pp-content {
+              padding: 19px 20px 14px;
+            }
+            #pop-app .pp-status {
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              color: var(--pp-teal);
+              font-size: 12px;
+              font-weight: 600;
+            }
+            #pop-app .pp-status::before {
+              content: "";
+              display: block;
+              width: 7px;
+              height: 7px;
+              border-radius: 50%;
+              background: currentColor;
+            }
+            #pop-app .pp-window[data-state="unsupported"] .pp-status {
+              color: var(--pp-muted);
+            }
+            #pop-app .pp-window[data-state="failure"] .pp-status {
+              color: var(--pp-amber);
+            }
+            #pop-app .pp-window h3 {
+              font:
+                400 31px/1.12 Georgia,
+                serif;
+              letter-spacing: -0.052em;
+              margin: 9px 0 3px;
+              overflow-wrap: anywhere;
+            }
+            #pop-app .pp-place,
+            #pop-app .pp-note {
+              font-size: 13px;
+              color: var(--pp-muted);
+            }
+            #pop-app .pp-note {
+              margin-top: 8px;
+            }
+            #pop-app .pp-action {
+              appearance: none;
+              background: var(--pp-accent);
+              color: white;
+              width: 100%;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              cursor: pointer;
+              border: 0;
+              padding: 10px 13px;
+              border-radius: 8px;
+              font-size: 14px;
+              font-weight: 650;
+              min-height: 40px;
+              margin-top: 17px;
+            }
+            #pop-app .pp-action:hover {
+              background: #513056;
+            }
+            #pop-app .pp-action .pp-arrow {
+              font:
+                19px/1 system-ui,
+                sans-serif;
+            }
+            #pop-app details.pp-copy {
+              margin-top: 5px;
+            }
+            #pop-app .pp-copy summary {
+              font-size: 13px;
+              color: var(--pp-ink);
+              cursor: pointer;
+              width: 100%;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              padding: 8px 2px;
+              list-style: none;
+            }
+            #pop-app .pp-copy summary::-webkit-details-marker {
+              display: none;
+            }
+            #pop-app .pp-copy summary::after {
+              content: "";
+              width: 7px;
+              height: 7px;
+              border-right: 1.5px solid currentColor;
+              border-bottom: 1.5px solid currentColor;
+              transform: rotate(45deg);
+              margin-right: 4px;
+            }
+            #pop-app .pp-copy[open] summary::after {
+              transform: rotate(225deg);
+            }
+            #pop-app .pp-fields {
+              margin: 2px 0 6px;
+              padding: 0 10px;
+              background: #f7f4f6;
+              border-radius: 8px;
+            }
+            #pop-app .pp-field {
+              width: 100%;
+              appearance: none;
+              background: transparent;
+              padding: 7px 2px;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 7px;
+              text-align: left;
+              border: 0;
+              color: var(--pp-ink);
+              font-size: 12px;
+              cursor: pointer;
+            }
+            #pop-app .pp-field + .pp-field {
+              border-top: 1px solid var(--pp-line);
+            }
+            #pop-app .pp-field:hover b {
+              color: var(--pp-accent);
+              text-decoration: underline;
+            }
+            #pop-app .pp-field b,
+            #pop-app .pp-field small {
+              display: block;
+              font-weight: 550;
+            }
+            #pop-app .pp-field small {
+              font-size: 11px;
+              color: var(--pp-muted);
+              font-weight: 400;
+              overflow-wrap: anywhere;
+            }
+            #pop-app .pp-copy-word {
+              font-weight: 650;
+              color: var(--pp-accent);
+            }
+            #pop-app .pp-copied {
+              font-size: 12px;
+              color: var(--pp-teal);
+              overflow-wrap: anywhere;
+            }
+            #pop-app .pp-copied:empty {
+              display: none;
+            }
+            #pop-app .pp-dashboard {
+              font-size: 13px;
+              font-weight: 600;
+              appearance: none;
+              background: var(--pp-paper);
+              border: 0;
+              border-top: 1px solid var(--pp-line);
+              color: var(--pp-accent);
+              padding: 10px 20px;
+              width: 100%;
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              cursor: pointer;
+            }
+            #pop-app .pp-dashboard:hover {
+              background: #f2edf3;
+            }
+            #pop-app .pp-selector {
+              display: flex;
+              justify-content: flex-end;
+              align-items: center;
+              gap: 8px;
+              padding: 9px 2px 0;
+              color: var(--pp-muted);
+              font-size: 12px;
+            }
+            #pop-app .pp-selector select {
+              background: transparent;
+              color: var(--pp-ink);
+              border: 1px solid #c9c2c8;
+              border-radius: 5px;
+              padding: 3px 4px;
+              cursor: pointer;
+            }
+            @media (max-width: 800px) {
+              #pop-app .pp-stage {
+                padding-left: 20px;
+              }
+              #pop-app .pp-job {
+                width: calc(100% - 368px);
+                margin: 0;
+              }
+              #pop-app .pp-job h2 {
+                font-size: 35px;
+              }
+            }
+            @media (max-width: 650px) {
+              #pop-app .pp-job {
+                display: none;
+              }
+              #pop-app .pp-stage {
+                padding: 14px;
+                min-height: 0;
+              }
+              #pop-app .pp-window {
+                justify-self: center;
+              }
+              #pop-app .pp-head {
+                padding: 10px 16px;
+              }
+              #pop-app .pp-content {
+                padding: 16px 16px 10px;
+              }
+              #pop-app .pp-selector {
+                justify-content: flex-start;
+              }
+            }
+          </style>
+          <div id="pop-app">
+            <div class="pp-frame">
+              <div class="pp-bar" aria-hidden="true">
+                <span class="pp-dots"><i></i><i></i><i></i></span
+                ><span class="pp-url"
+                  >careers.northline.example/jobs/product-designer</span
+                ><span class="pp-pin">O</span>
+              </div>
+              <div class="pp-stage">
+                <div class="pp-job" aria-hidden="true">
+                  <div class="pp-studio">
+                    <span class="pp-studio-mark">N</span
+                    ><span class="pp-studio-name">Northline Studio</span>
+                  </div>
+                  <h2>Product Designer</h2>
+                  <p class="pp-meta">Design team · Vancouver, BC · Hybrid</p>
+                  <hr />
+                  <h3>About the role</h3>
+                  <p class="pp-description">
+                    Help a small team design research and planning tools for
+                    independent studios.
+                  </p>
+                </div>
+                <article
+                  class="pp-window"
+                  data-state="ready"
+                  aria-label="Odos toolbar popup"
+                >
+                  <div class="pp-head"><span class="pp-brand">Odos</span></div>
+                  <div class="pp-content">
+                    <div aria-live="polite" aria-atomic="true">
+                      <div class="pp-status">Application form found</div>
+                      <h3>Product Designer</h3>
+                      <p class="pp-place">Northline Studio · Greenhouse</p>
+                      <p class="pp-note" hidden></p>
+                    </div>
+                    <button type="button" class="pp-action">
+                      <span class="pp-action-text">Fill application</span
+                      ><span class="pp-arrow" aria-hidden="true">→</span>
+                    </button>
+                    <details class="pp-copy">
+                      <summary>Copy from profile</summary>
+                      <div class="pp-fields">
+                        <button
+                          type="button"
+                          class="pp-field"
+                          data-pp-copy="Avery Morgan"
+                        >
+                          <span
+                            ><b>Full name</b><small>Avery Morgan</small></span
+                          ><span class="pp-copy-word">Copy</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="pp-field"
+                          data-pp-copy="avery@example.test"
+                        >
+                          <span
+                            ><b>Email</b><small>avery@example.test</small></span
+                          ><span class="pp-copy-word">Copy</span>
+                        </button>
+                      </div>
+                      <p class="pp-copied" role="status"></p>
+                    </details>
+                  </div>
+                  <button type="button" class="pp-dashboard">
+                    Open dashboard <span aria-hidden="true">↗</span>
+                  </button>
+                </article>
+              </div>
+            </div>
+            <label class="pp-selector"
+              >Preview state
+              <select aria-label="Popup preview state">
+                <option value="ready">Supported form</option>
+                <option value="submitted">Already submitted</option>
+                <option value="unsupported">Unrecognized page</option>
+                <option value="failure">Fill failed</option>
+              </select></label
+            >
+          </div>
+          <script>
+            (() => {
+              const root = document.querySelector("#pop-app");
+              const select = root.querySelector(".pp-selector select");
+              const popup = root.querySelector(".pp-window");
+              const status = root.querySelector(".pp-status");
+              const note = root.querySelector(".pp-note");
+              const company = root.querySelector(".pp-place");
+              const button = root.querySelector(".pp-action");
+              const details = root.querySelector(".pp-copy");
+              const copied = root.querySelector(".pp-copied");
+              const states = {
+                ready: [
+                  "Application form found",
+                  "Northline Studio · Greenhouse",
+                  "",
+                  "Fill application",
+                ],
+                submitted: [
+                  "Already submitted",
+                  "Fieldwork · Lever",
+                  "Submitted November 26, 2026.",
+                  "View application",
+                ],
+                unsupported: [
+                  "Form not detected",
+                  "Northline Studio · Careers",
+                  "Try autofill, or copy a saved detail into the form.",
+                  "Try autofill",
+                ],
+                failure: [
+                  "Fill interrupted",
+                  "Northline Studio · Greenhouse",
+                  "The form stopped responding. Try again or copy a saved detail.",
+                  "Try again",
+                ],
+              };
+              function render() {
+                const [label, subtitle, message, action] = states[select.value];
+                popup.dataset.state = select.value;
+                const submitted = select.value === "submitted";
+                const role = submitted
+                  ? "Interaction Designer"
+                  : "Product Designer";
+                root.querySelector(".pp-url").textContent = submitted
+                  ? "jobs.lever.co/fieldwork-example/interaction-designer"
+                  : "careers.northline.example/jobs/product-designer";
+                root.querySelector(".pp-studio-mark").textContent = submitted
+                  ? "F"
+                  : "N";
+                root.querySelector(".pp-studio-name").textContent = submitted
+                  ? "Fieldwork"
+                  : "Northline Studio";
+                root.querySelector(".pp-job h2").textContent = role;
+                root.querySelector(".pp-meta").textContent = submitted
+                  ? "Design team"
+                  : "Design team · Vancouver, BC · Hybrid";
+                root.querySelector(".pp-description").textContent = submitted
+                  ? "Shape the interactions that help researchers organize and interpret field observations."
+                  : "Help a small team design research and planning tools for independent studios.";
+                popup.querySelector("h3").textContent = role;
+                status.textContent = label;
+                company.textContent = subtitle;
+                note.textContent = message;
+                note.hidden = !message;
+                button.querySelector(".pp-action-text").textContent = action;
+                details.open = false;
+                copied.textContent = "";
+              }
+              select.addEventListener("change", render);
+              button.addEventListener("click", () => {
+                if (select.value === "submitted") {
+                  window.showSurface("dashboard");
+                  window.dispatchEvent(
+                    new CustomEvent("odos:open-application", {
+                      detail: { company: "Fieldwork" },
+                    }),
+                  );
+                } else if (select.value === "unsupported") {
+                  select.value = "failure";
+                  render();
+                } else window.showSurface("panel");
+              });
+              root
+                .querySelector(".pp-dashboard")
+                .addEventListener("click", () =>
+                  window.showSurface("dashboard"),
+                );
+              root.querySelectorAll("[data-pp-copy]").forEach((row) =>
+                row.addEventListener("click", async () => {
+                  try {
+                    await navigator.clipboard.writeText(row.dataset.ppCopy);
+                    copied.textContent =
+                      row.querySelector("b").textContent + " copied.";
+                  } catch {
+                    const range = document.createRange();
+                    range.selectNodeContents(row.querySelector("small"));
+                    const selection = window.getSelection();
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    copied.textContent =
+                      "Value selected. Use your copy shortcut.";
+                  }
+                }),
+              );
+            })();
+          </script>
+        </section>
+        <section
+          id="panel"
+          class="surface"
+          aria-label="On-page application review"
+          tabindex="-1"
+          hidden
+        >
+          <style>
+            #rev-app {
+              --r-ink: #231f26;
+              --r-paper: #f8f6f3;
+              --r-muted: #615962;
+              --r-plum: #653a6a;
+              --r-dark: #302337;
+              --r-line: #ded7dd;
+              --r-gold: #80500e;
+              --r-green: #176452;
+              font:
+                400 14px/1.45 system-ui,
+                -apple-system,
+                "Segoe UI",
+                sans-serif;
+              color: var(--r-ink);
+              min-width: 0;
+            }
+            #rev-app *,
+            #rev-app *::before,
+            #rev-app *::after {
+              box-sizing: border-box;
+            }
+            #rev-app [hidden] {
+              display: none !important;
+            }
+            #rev-app h2,
+            #rev-app h3,
+            #rev-app p,
+            #rev-app dl,
+            #rev-app dd,
+            #rev-app ul {
+              margin: 0;
+            }
+            #rev-app button,
+            #rev-app input,
+            #rev-app textarea,
+            #rev-app summary {
+              font: inherit;
+            }
+            #rev-app button {
+              cursor: pointer;
+            }
+            #rev-app :focus-visible {
+              outline: 3px solid var(--r-plum);
+              outline-offset: 3px;
+            }
+            #rev-app .r-stage {
+              display: grid;
+              grid-template-columns: minmax(0, 1.25fr) minmax(320px, 0.83fr);
+              align-items: start;
+              gap: clamp(16px, 2.6vw, 36px);
+              max-width: 1190px;
+              margin-inline: auto;
+            }
+            #rev-app .r-employer {
+              border: 1px solid #d9dcd9;
+              border-radius: 15px;
+              background: #fff;
+              overflow: hidden;
+              min-width: 0;
+            }
+            #rev-app .r-mast {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              padding: 17px clamp(18px, 3.6vw, 43px);
+              border-bottom: 1px solid #dce1dd;
+              background: #eff3ef;
+              color: #263f36;
+            }
+            #rev-app .r-nameplate {
+              font:
+                600 17px/1.1 Georgia,
+                serif;
+              letter-spacing: -0.5px;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+            }
+            #rev-app .r-monogram {
+              display: grid;
+              place-content: center;
+              height: 25px;
+              width: 25px;
+              background: #514952;
+              color: #fff;
+              border-radius: 50%;
+              font:
+                bold 13px/1 Georgia,
+                serif;
+            }
+            #rev-app .r-mast small {
+              font-size: 12px;
+              color: #42574b;
+            }
+            #rev-app .r-form {
+              margin: 0;
+              padding: clamp(22px, 3.3vw, 43px);
+            }
+            #rev-app .r-role {
+              font:
+                normal clamp(28px, 3.25vw, 43px) / 1.08 Georgia,
+                serif;
+              letter-spacing: -1.4px;
+              color: #273a31;
+            }
+            #rev-app .r-role-meta {
+              margin-top: 9px;
+              color: #58645c;
+              font-size: 13px;
+            }
+            #rev-app .r-divider {
+              height: 1px;
+              background: #dfe3de;
+              margin: 24px 0;
+            }
+            #rev-app .r-field {
+              display: block;
+              margin: 17px 0 0;
+              color: #27352e;
+              font-weight: 590;
+              line-height: 1.45;
+            }
+            #rev-app .r-field:first-child {
+              margin-top: 0;
+            }
+            #rev-app .r-required {
+              font-size: 11px;
+              font-weight: 450;
+              color: var(--r-muted);
+              margin-inline-start: 6px;
+            }
+            #rev-app .r-field input,
+            #rev-app .r-field textarea {
+              display: block;
+              width: 100%;
+              min-height: 40px;
+              margin-top: 7px;
+              border: 1px solid #8c968f;
+              box-shadow: inset 0 1px 1px #263f3607;
+              border-radius: 6px;
+              background: white;
+              color: #29372f;
+              padding: 9px 11px;
+              line-height: 1.45;
+              font-weight: 400;
+              scroll-margin-block: 20vh;
+            }
+            #rev-app .r-field textarea {
+              min-height: 80px;
+              resize: vertical;
+            }
+            #rev-app .r-snapshot {
+              margin-top: 16px;
+              display: grid;
+              grid-template-columns: 1fr 1.4fr;
+              gap: 12px;
+              background: #f4f6f3;
+              border-radius: 7px;
+              padding: 12px 15px;
+            }
+            #rev-app .r-snapshot dt,
+            #rev-app .r-snapshot dd {
+              overflow-wrap: anywhere;
+            }
+            #rev-app .r-snapshot dt {
+              font-size: 12px;
+              color: #566259;
+              margin: 0 0 3px;
+            }
+            #rev-app .r-snapshot dd {
+              font-size: 14px;
+              color: #263a30;
+              font-weight: 550;
+            }
+            #rev-app .r-return {
+              background: white;
+              border: 1px solid #89948d;
+              color: #34483e;
+              border-radius: 6px;
+              padding: 8px 13px;
+              margin-top: 19px;
+              min-height: 38px;
+            }
+            #rev-app .r-review {
+              align-self: start;
+              position: sticky;
+              top: 12px;
+              border: 1px solid #d8cfd6;
+              border-radius: 16px;
+              overflow: hidden;
+              min-width: 0;
+              background: white;
+              box-shadow:
+                0 12px 32px -16px #2f1f3538,
+                0 2px 7px #38253a0a;
+            }
+            #rev-app .r-panel-head {
+              padding: 13px 17px;
+              border-bottom: 1px solid var(--r-line);
+              display: flex;
+              align-items: center;
+              gap: 11px;
+              background: var(--r-paper);
+            }
+            #rev-app .r-wordmark {
+              font:
+                normal 28px/1.2 Georgia,
+                serif;
+              letter-spacing: -0.075em;
+              color: var(--r-dark);
+            }
+            #rev-app .r-context {
+              font-size: 12px;
+              color: var(--r-muted);
+              padding-inline-start: 12px;
+              border-inline-start: 1px solid #c9c0c8;
+            }
+            #rev-app .r-toggle {
+              flex: none;
+              margin-inline-start: auto;
+              min-height: 32px;
+              min-width: 32px;
+              border: 1px solid transparent;
+              background: transparent;
+              border-radius: 5px;
+              color: var(--r-muted);
+              font-size: 19px;
+              line-height: 1;
+            }
+            #rev-app .r-toggle:hover {
+              background: #eae4e9;
+            }
+            #rev-app .r-body {
+              padding: clamp(16px, 2.1vw, 26px);
+            }
+            #rev-app .r-title {
+              font:
+                normal clamp(24px, 2.3vw, 31px) / 1.12 Georgia,
+                serif;
+              letter-spacing: -0.9px;
+              color: var(--r-dark);
+              text-wrap: balance;
+            }
+            #rev-app .r-progress {
+              height: 4px;
+              border-radius: 8px;
+              background: #e9e3e9;
+              overflow: hidden;
+              margin: 13px 0 7px;
+            }
+            #rev-app .r-progress span {
+              display: block;
+              width: 50%;
+              height: 100%;
+              background: var(--r-plum);
+            }
+            #rev-app .r-count {
+              font-size: 12px;
+              color: var(--r-muted);
+            }
+            #rev-app .r-issue {
+              padding: 16px 0;
+              border-bottom: 1px solid var(--r-line);
+            }
+            #rev-app .r-issue .r-kind {
+              display: flex;
+              align-items: center;
+              gap: 7px;
+              font-size: 11px;
+              font-weight: 650;
+              color: var(--r-gold);
+            }
+            #rev-app .r-kind::before {
+              content: "";
+              height: 7px;
+              width: 7px;
+              flex: none;
+              border-radius: 50%;
+              background: currentColor;
+            }
+            #rev-app .r-issue h3 {
+              font:
+                600 15px/1.4 system-ui,
+                -apple-system,
+                "Segoe UI",
+                sans-serif;
+              color: var(--r-ink);
+              margin: 4px 0 8px;
+              overflow-wrap: anywhere;
+            }
+            #rev-app .r-explain {
+              font-size: 13px;
+              color: var(--r-muted);
+            }
+            #rev-app .r-diff {
+              background: var(--r-paper);
+              border-radius: 7px;
+              padding: 9px 11px;
+              display: grid;
+              gap: 4px;
+            }
+            #rev-app .r-diff div {
+              display: grid;
+              grid-template-columns: 80px minmax(0, 1fr);
+              align-items: baseline;
+              gap: 8px;
+            }
+            #rev-app .r-diff dt {
+              font-size: 11px;
+              color: var(--r-muted);
+            }
+            #rev-app .r-diff dd {
+              font-size: 12px;
+              overflow-wrap: anywhere;
+              line-height: 1.4;
+            }
+            #rev-app .r-actions {
+              display: flex;
+              align-items: center;
+              gap: 6px 14px;
+              flex-wrap: wrap;
+              margin-top: 7px;
+            }
+            #rev-app .r-link {
+              border: 0;
+              border-radius: 3px;
+              background: transparent;
+              min-height: 30px;
+              padding: 3px 0;
+              color: var(--r-plum);
+              font-weight: 630;
+              font-size: 12px;
+              text-align: start;
+              text-underline-offset: 3px;
+            }
+            #rev-app .r-link:hover,
+            #rev-app .r-return:hover {
+              text-decoration: underline;
+            }
+            #rev-app .r-actions .r-secondary {
+              font-weight: 470;
+              color: var(--r-muted);
+              text-decoration: underline;
+            }
+            #rev-app .r-verified {
+              padding: 11px 0 3px;
+              font-size: 13px;
+              color: var(--r-green);
+            }
+            #rev-app .r-verified summary {
+              cursor: pointer;
+              min-height: 33px;
+              padding: 6px 2px;
+              font-weight: 600;
+              line-height: 1.4;
+            }
+            #rev-app .r-verified dl {
+              color: var(--r-ink);
+              margin: 0 0 6px;
+              padding: 0 2px;
+              display: grid;
+              gap: 6px;
+            }
+            #rev-app .r-verified dl div {
+              display: grid;
+              grid-template-columns: 68px minmax(0, 1fr);
+              gap: 8px;
+              line-height: 1.4;
+            }
+            #rev-app .r-verified dt {
+              color: var(--r-muted);
+              font-size: 12px;
+            }
+            #rev-app .r-verified dd {
+              overflow-wrap: anywhere;
+              font-size: 12px;
+            }
+            #rev-app .r-foot {
+              border-top: 1px solid var(--r-line);
+              background: #f9f7f8;
+              padding: 13px clamp(16px, 2.1vw, 26px);
+            }
+            #rev-app .r-btn {
+              width: 100%;
+              min-height: 40px;
+              border: 1px solid var(--r-plum);
+              background: var(--r-plum);
+              color: white;
+              font-size: 13px;
+              font-weight: 630;
+              border-radius: 7px;
+            }
+            #rev-app .r-btn:hover {
+              background: #503055;
+            }
+            #rev-app .r-ready {
+              padding: 15px 0 0;
+              color: var(--r-green);
+              font-size: 14px;
+              font-weight: 520;
+            }
+            #rev-app .r-live {
+              position: absolute;
+              width: 1px;
+              height: 1px;
+              overflow: hidden;
+              clip-path: inset(50%);
+              white-space: nowrap;
+            }
+            @media (max-width: 790px) {
+              #rev-app .r-stage {
+                grid-template-columns: minmax(0, 1fr);
+                max-width: 600px;
+              }
+              #rev-app .r-review {
+                grid-row: 1;
+                position: static;
+              }
+            }
+            @media (max-width: 420px) {
+              #rev-app .r-snapshot {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 8px;
+              }
+              #rev-app .r-diff div {
+                grid-template-columns: 70px minmax(0, 1fr);
+              }
+            }
+          </style>
+          <div id="rev-app">
+            <div class="r-stage">
+              <article class="r-employer" aria-labelledby="rev-role">
+                <header class="r-mast">
+                  <span class="r-nameplate"
+                    ><span class="r-monogram" aria-hidden="true">N</span
+                    >Northline Studio</span
+                  ><small>Careers</small>
+                </header>
+                <form class="r-form" aria-label="Example employer application">
+                  <h2 class="r-role" id="rev-role" tabindex="-1">
+                    Product Designer
+                  </h2>
+                  <p class="r-role-meta">Design team · Full time</p>
+                  <div class="r-divider"></div>
+                  <dl class="r-snapshot">
+                    <div>
+                      <dt>Full name</dt>
+                      <dd>Avery Morgan</dd>
+                    </div>
+                    <div>
+                      <dt>Portfolio</dt>
+                      <dd>avery.design.example</dd>
+                    </div>
+                  </dl>
+                  <label class="r-field" for="rev-email"
+                    >Email address <span class="r-required">Required</span>
+                    <input
+                      id="rev-email"
+                      type="email"
+                      required
+                      autocomplete="off"
+                      spellcheck="false"
+                      value="avery.morgan@portfolio.example.test"
+                    />
+                  </label>
+                  <label class="r-field" for="rev-project"
+                    >Which project would you like to discuss?
+                    <span class="r-required">Required</span>
+                    <textarea id="rev-project" required></textarea>
+                  </label>
+                  <button class="r-return" type="button" id="rev-return">
+                    Return to review ↑
+                  </button>
+                </form>
+              </article>
+              <aside class="r-review" aria-labelledby="rev-context">
+                <header class="r-panel-head">
+                  <span class="r-wordmark">Odos</span
+                  ><span class="r-context" id="rev-context"
+                    >Application review</span
+                  ><button
+                    class="r-toggle"
+                    id="rev-toggle"
+                    type="button"
+                    aria-label="Minimize review"
+                    aria-expanded="true"
+                    aria-controls="rev-content"
+                  >
+                    −
+                  </button>
+                </header>
+                <div id="rev-content">
+                  <div class="r-body">
+                    <h2 class="r-title" id="rev-title" tabindex="-1">
+                      2 questions need review
+                    </h2>
+                    <div class="r-progress" aria-hidden="true">
+                      <span id="rev-bar"></span>
+                    </div>
+                    <p class="r-count" id="rev-count">
+                      2 of 4 answers verified
+                    </p>
+                    <div id="rev-email-issue" class="r-issue">
+                      <p class="r-kind" id="rev-email-status">Answer changed</p>
+                      <h3>Email address</h3>
+                      <dl class="r-diff">
+                        <div>
+                          <dt id="rev-intent">Odos entered</dt>
+                          <dd id="rev-expected">avery@example.test</dd>
+                        </div>
+                        <div>
+                          <dt>On the form</dt>
+                          <dd id="rev-current">
+                            avery.morgan@portfolio.example.test
+                          </dd>
+                        </div>
+                      </dl>
+                      <div class="r-actions">
+                        <button
+                          type="button"
+                          class="r-link"
+                          id="rev-edit-email"
+                          aria-label="Go to email address on the employer form"
+                        >
+                          Go to question ↗</button
+                        ><button
+                          type="button"
+                          class="r-link r-secondary"
+                          id="rev-accept"
+                        >
+                          Use current answer
+                        </button>
+                      </div>
+                    </div>
+                    <div id="rev-project-issue" class="r-issue">
+                      <p class="r-kind">Required answer</p>
+                      <h3>Which project would you like to discuss?</h3>
+                      <p class="r-explain">
+                        Odos couldn't find a saved answer.
+                      </p>
+                      <div class="r-actions">
+                        <button
+                          type="button"
+                          class="r-link"
+                          id="rev-edit-project"
+                          aria-label="Go to the project question on the employer form"
+                        >
+                          Go to question ↗
+                        </button>
+                      </div>
+                    </div>
+                    <p class="r-ready" id="rev-ready" hidden>
+                      Review your application, then submit on the employer's
+                      form.
+                    </p>
+                    <details class="r-verified">
+                      <summary id="rev-verified-label">
+                        View 2 verified answers
+                      </summary>
+                      <dl>
+                        <div>
+                          <dt>Full name</dt>
+                          <dd>Avery Morgan</dd>
+                        </div>
+                        <div>
+                          <dt>Portfolio</dt>
+                          <dd>avery.design.example</dd>
+                        </div>
+                        <div id="rev-ok-email" hidden>
+                          <dt>Email</dt>
+                          <dd></dd>
+                        </div>
+                        <div id="rev-ok-project" hidden>
+                          <dt>Project</dt>
+                          <dd></dd>
+                        </div>
+                      </dl>
+                    </details>
+                  </div>
+                  <div class="r-foot">
+                    <button type="button" class="r-btn" id="rev-check">
+                      Recheck answers
+                    </button>
+                  </div>
+                </div>
+                <p
+                  role="status"
+                  aria-live="polite"
+                  class="r-live"
+                  id="rev-live"
+                ></p>
+              </aside>
+            </div>
+          </div>
+          <script>
+            (() => {
+              const root = document.getElementById("rev-app");
+              const item = (name) => root.querySelector("#rev-" + name);
+              const email = item("email"),
+                project = item("project");
+              const minimized = item("toggle"),
+                title = item("title");
+              let expected = "avery@example.test";
+              function expand(show) {
+                item("content").hidden = !show;
+                minimized.setAttribute("aria-expanded", String(show));
+                minimized.setAttribute(
+                  "aria-label",
+                  show ? "Minimize review" : "Expand review",
+                );
+                minimized.textContent = show ? "−" : "+";
+              }
+              function focusQuestion(field) {
+                if (window.matchMedia("(max-width:790px)").matches)
+                  expand(false);
+                field.focus({ preventScroll: true });
+                field.scrollIntoView({ block: "center" });
+              }
+              function verify(announce) {
+                const emailValue = email.value.trim(),
+                  projectValue = project.value.trim();
+                const emailOK = email.validity.valid && emailValue === expected;
+                const projectOK = Boolean(projectValue);
+                const needed = Number(!emailOK) + Number(!projectOK);
+                const verified = 4 - needed;
+                title.textContent =
+                  needed === 0
+                    ? "Ready to submit"
+                    : needed === 1
+                      ? "1 question needs review"
+                      : "2 questions need review";
+                item("count").textContent = verified + " of 4 answers verified";
+                item("bar").style.width = verified * 25 + "%";
+                item("bar").style.background = needed ? "" : "var(--r-green)";
+                item("email-issue").hidden = emailOK;
+                item("project-issue").hidden = projectOK;
+                item("email-status").textContent =
+                  emailValue && !email.validity.valid
+                    ? "Invalid email"
+                    : emailValue
+                      ? "Answer changed"
+                      : "Required answer";
+                item("current").textContent = emailValue || "Blank";
+                item("accept").hidden = !email.validity.valid;
+                item("ok-email").hidden = !emailOK;
+                item("ok-email").querySelector("dd").textContent = emailValue;
+                item("ok-project").hidden = !projectOK;
+                item("ok-project").querySelector("dd").textContent =
+                  projectValue;
+                item("verified-label").textContent =
+                  "View " + verified + " verified answers";
+                item("ready").hidden = needed !== 0;
+                if (announce)
+                  item("live").textContent =
+                    title.textContent + ". " + item("count").textContent + ".";
+              }
+              minimized.addEventListener("click", () =>
+                expand(item("content").hidden),
+              );
+              item("edit-email").addEventListener("click", () =>
+                focusQuestion(email),
+              );
+              item("edit-project").addEventListener("click", () =>
+                focusQuestion(project),
+              );
+              item("accept").addEventListener("click", () => {
+                if (!email.validity.valid) {
+                  focusQuestion(email);
+                  return;
+                }
+                expected = email.value.trim();
+                item("expected").textContent = expected;
+                item("intent").textContent = "You accepted";
+                verify(true);
+                title.focus({ preventScroll: true });
+              });
+              item("check").addEventListener("click", () => verify(true));
+              item("return").addEventListener("click", () => {
+                expand(true);
+                verify(true);
+                title.focus({ preventScroll: true });
+                root
+                  .querySelector(".r-review")
+                  .scrollIntoView({ block: "start" });
+              });
+              root
+                .querySelector("form")
+                .addEventListener("submit", (event) => event.preventDefault());
+              [email, project].forEach((field) =>
+                field.addEventListener("input", () => verify(false)),
+              );
+            })();
+          </script>
+        </section>
+        <section
+          id="dashboard"
+          class="surface"
+          aria-label="Dashboard"
+          tabindex="-1"
+          hidden
+        >
+          <style>
+            #dash-app {
+              --ds-paper: #f8f6f3;
+              --ds-ink: #231f26;
+              --ds-plum: #653a6a;
+              --ds-muted: #615962;
+              --ds-rule: #ded8dc;
+              box-sizing: border-box;
+              display: grid;
+              grid-template-columns: minmax(180px, 20%) minmax(0, 1fr);
+              min-height: 590px;
+              isolation: isolate;
+              overflow: hidden;
+              color: var(--ds-ink);
+              background: var(--ds-paper);
+              font:
+                14px/1.45 Inter,
+                -apple-system,
+                BlinkMacSystemFont,
+                "Segoe UI",
+                sans-serif;
+            }
+            #dash-app *,
+            #dash-app *::before,
+            #dash-app *::after {
+              box-sizing: border-box;
+            }
+            #dash-app [hidden] {
+              display: none !important;
+            }
+            #dash-app :is(button, select, input, textarea) {
+              font: inherit;
+              letter-spacing: normal;
+              margin: 0;
+            }
+            #dash-app button {
+              cursor: pointer;
+              color: inherit;
+            }
+            #dash-app .ds-rail {
+              display: flex;
+              flex-flow: column;
+              gap: 36px;
+              background: #302337;
+              color: #fff;
+              padding: 32px 14px 22px;
+            }
+            #dash-app .ds-brand {
+              font:
+                34px/1 Georgia,
+                serif;
+              letter-spacing: -2px;
+              margin: 0 12px;
+              color: #fff4ef;
+            }
+            #dash-app .ds-nav {
+              display: grid;
+              gap: 5px;
+            }
+            #dash-app .ds-nav button {
+              display: flex;
+              align-items: center;
+              gap: 12px;
+              min-height: 42px;
+              padding: 9px 12px;
+              border: 0;
+              border-radius: 7px;
+              background: transparent;
+              color: #e5dce7;
+              text-align: left;
+              line-height: 1.3;
+            }
+            #dash-app .ds-nav button:hover {
+              background: #403046;
+            }
+            #dash-app .ds-nav button[aria-current="page"] {
+              background: #514056;
+              color: #fff;
+            }
+            #dash-app [data-ico] {
+              display: inline-grid;
+              place-items: center;
+              flex: none;
+              width: 17px;
+              height: 17px;
+            }
+            #dash-app [data-ico] svg {
+              display: block;
+              width: 100%;
+              height: 100%;
+              fill: none;
+              stroke: currentColor;
+              stroke-width: 1.65;
+              stroke-linecap: round;
+              stroke-linejoin: round;
+            }
+            #dash-app .ds-nav button[data-page="settings"] {
+              margin-top: 12px;
+            }
+            #dash-app .ds-railfoot {
+              color: #dbcddd;
+              margin: auto 12px 0;
+              font-size: 12px;
+              display: flex;
+              gap: 9px;
+              align-items: center;
+            }
+            #dash-app .ds-work {
+              min-width: 0;
+              padding: clamp(22px, 4.1vw, 52px) clamp(18px, 4.1vw, 54px) 32px;
+            }
+            #dash-app h2.ds-title {
+              font:
+                normal clamp(32px, 3.1vw, 38px) / 1.14 Georgia,
+                serif;
+              letter-spacing: -1.35px;
+              margin: 0;
+              color: var(--ds-ink);
+            }
+            #dash-app .ds-navrow {
+              display: flex;
+              align-items: end;
+              justify-content: space-between;
+              flex-wrap: wrap;
+              gap: 12px;
+              margin: 26px 0 18px;
+              border-bottom: 1px solid var(--ds-rule);
+            }
+            #dash-app .ds-tabs {
+              display: flex;
+              gap: 21px;
+            }
+            #dash-app .ds-tabs button {
+              border: 0;
+              border-bottom: 2px solid transparent;
+              background: none;
+              color: var(--ds-muted);
+              padding: 0 0 9px;
+            }
+            #dash-app .ds-tabs button[aria-pressed="true"] {
+              border-color: var(--ds-plum);
+              color: var(--ds-plum);
+              font-weight: 650;
+            }
+            #dash-app .ds-link-action {
+              display: inline-flex;
+              align-items: center;
+              gap: 6px;
+              border: 0;
+              background: none;
+              color: var(--ds-plum);
+              padding: 3px 0 10px;
+              font-size: 13px;
+              font-weight: 600;
+            }
+            #dash-app .ds-link-action:hover,
+            #dash-app .ds-dismiss:hover {
+              text-decoration: underline;
+            }
+            #dash-app .ds-toolbar {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              flex-wrap: wrap;
+              margin: 0 0 17px;
+            }
+            #dash-app .ds-search {
+              position: relative;
+              display: flex;
+              align-items: center;
+              width: clamp(180px, 34vw, 294px);
+              max-width: 100%;
+            }
+            #dash-app .ds-search [data-ico] {
+              position: absolute;
+              left: 12px;
+              color: var(--ds-muted);
+              width: 16px;
+            }
+            #dash-app .ds-search input,
+            #dash-app .ds-select {
+              background: #fff;
+              color: var(--ds-ink);
+              min-height: 36px;
+              border: 1px solid #c8c1c7;
+              border-radius: 7px;
+              font-size: 13px;
+            }
+            #dash-app .ds-search input {
+              width: 100%;
+              padding: 8px 9px 8px 35px;
+            }
+            #dash-app .ds-search input::placeholder {
+              color: var(--ds-muted);
+            }
+            #dash-app .ds-select {
+              max-width: 100%;
+              padding: 6px 8px;
+            }
+            #dash-app .ds-count {
+              margin-left: auto;
+              color: var(--ds-muted);
+              font-size: 12px;
+              font-variant-numeric: tabular-nums;
+            }
+            #dash-app .ds-grid {
+              width: 100%;
+              border: 1px solid var(--ds-rule);
+              border-radius: 10px;
+              background: #fff;
+              overflow: hidden;
+            }
+            #dash-app table {
+              width: 100%;
+              border-collapse: collapse;
+              table-layout: fixed;
+              margin: 0;
+              text-align: left;
+              font-size: 13px;
+            }
+            #dash-app .ds-role-col {
+              width: 49%;
+            }
+            #dash-app .ds-status-col {
+              width: 27%;
+            }
+            #dash-app thead {
+              background: #f3f0ef;
+              color: var(--ds-muted);
+            }
+            #dash-app th,
+            #dash-app td {
+              border: 0;
+              background: transparent;
+              vertical-align: middle;
+            }
+            #dash-app th {
+              height: 38px;
+              font-size: 12px;
+              font-weight: 550;
+              white-space: nowrap;
+            }
+            #dash-app td,
+            #dash-app th {
+              padding: 0 10px;
+            }
+            #dash-app td:first-child,
+            #dash-app th:first-child {
+              padding-left: 17px;
+            }
+            #dash-app td:last-child,
+            #dash-app th:last-child {
+              padding-right: 14px;
+            }
+            #dash-app tr.ds-entry td {
+              border-top: 1px solid #eae6e7;
+              height: 65px;
+            }
+            #dash-app tr.ds-entry:hover,
+            #dash-app tr.ds-entry:focus-within {
+              background: #faf7fa;
+            }
+            #dash-app .ds-role {
+              display: flex;
+              align-items: center;
+              gap: 11px;
+              width: 100%;
+              min-height: 60px;
+              border: 0;
+              background: transparent;
+              padding: 0;
+              text-align: left;
+            }
+            #dash-app .ds-stamp {
+              border-radius: 8px;
+              min-width: 34px;
+              width: 34px;
+              height: 34px;
+              display: inline-grid;
+              place-items: center;
+              color: #514353;
+              background: #ede6ed;
+              font:
+                500 18px/1 Georgia,
+                serif;
+            }
+            #dash-app .ds-stamp[data-tone="green"] {
+              background: #e6eee9;
+              color: #365749;
+            }
+            #dash-app .ds-stamp[data-tone="sand"] {
+              background: #f3e9dd;
+              color: #745036;
+            }
+            #dash-app .ds-stamp[data-tone="blue"] {
+              background: #e6eaef;
+              color: #46566c;
+            }
+            #dash-app .ds-role strong,
+            #dash-app .ds-role small {
+              display: block;
+              line-height: 1.35;
+              overflow-wrap: anywhere;
+            }
+            #dash-app .ds-role strong {
+              font-weight: 620;
+              font-size: 14px;
+            }
+            #dash-app .ds-role small {
+              font-size: 12px;
+              color: var(--ds-muted);
+              margin-top: 2px;
+            }
+            #dash-app .ds-state {
+              display: inline-flex;
+              gap: 7px;
+              align-items: center;
+              font-size: 12px;
+              font-weight: 560;
+            }
+            #dash-app .ds-state:before {
+              content: "";
+              width: 9px;
+              height: 9px;
+              border: 1.5px solid currentColor;
+              border-radius: 50%;
+              background: transparent;
+              flex: none;
+            }
+            #dash-app .ds-state[data-status="Submitted"] {
+              color: #176452;
+            }
+            #dash-app .ds-state[data-status="Submitted"]:before {
+              background: #176452;
+            }
+            #dash-app .ds-state[data-status="Interviewing"] {
+              color: #80500e;
+            }
+            #dash-app .ds-state[data-status="Interviewing"]:before {
+              border-radius: 2px;
+              transform: rotate(45deg);
+            }
+            #dash-app .ds-state[data-status="Prefilled"] {
+              color: #653a6a;
+            }
+            #dash-app .ds-date {
+              color: var(--ds-muted);
+              font-variant-numeric: tabular-nums;
+              white-space: nowrap;
+            }
+            #dash-app .ds-sort,
+            #dash-app .ds-expand,
+            #dash-app .ds-dismiss {
+              background: none;
+              border: 0;
+              padding: 3px;
+              display: inline-flex;
+              gap: 6px;
+              align-items: center;
+            }
+            #dash-app .ds-sort {
+              font-size: 12px;
+              font-weight: 550;
+              min-height: 30px;
+              width: 100%;
+            }
+            #dash-app .ds-short-date {
+              display: none;
+            }
+            #dash-app .ds-expand {
+              width: 30px;
+              height: 34px;
+              justify-content: center;
+              border-radius: 5px;
+            }
+            #dash-app .ds-expand[aria-expanded="true"] [data-ico] {
+              transform: rotate(90deg);
+            }
+            #dash-app .ds-last {
+              width: 39px;
+            }
+            #dash-app .ds-detail-cell {
+              padding: 15px 20px 17px !important;
+              border-top: 1px solid #e9e1e8;
+              background: #fbf9fb;
+            }
+            #dash-app .ds-detail {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 12px 25px;
+            }
+            #dash-app .ds-detail p {
+              margin: 0;
+              color: var(--ds-ink);
+              font-size: 13px;
+            }
+            #dash-app .ds-detail small {
+              display: block;
+              color: var(--ds-muted);
+              margin-bottom: 3px;
+            }
+            #dash-app .ds-oneline {
+              margin: 16px 0 0;
+              font-size: 13px;
+              color: var(--ds-muted);
+            }
+            #dash-app .ds-empty {
+              background: white;
+              border: 1px solid var(--ds-rule);
+              border-radius: 8px;
+              padding: 26px;
+            }
+            #dash-app .ds-empty p {
+              margin: 0 0 10px;
+            }
+            #dash-app .ds-section {
+              margin: 24px 0 0;
+              border-top: 1px solid var(--ds-rule);
+            }
+            #dash-app .ds-section details {
+              border-bottom: 1px solid var(--ds-rule);
+              padding: 13px 0;
+            }
+            #dash-app .ds-section summary {
+              cursor: pointer;
+              font-weight: 600;
+              min-height: 27px;
+            }
+            #dash-app .ds-fields {
+              display: grid;
+              gap: 8px;
+              align-items: start;
+            }
+            #dash-app .ds-fields label {
+              display: grid;
+              gap: 3px;
+              color: var(--ds-muted);
+              font-size: 13px;
+            }
+            #dash-app .ds-fields input,
+            #dash-app .ds-fields textarea {
+              width: 100%;
+              max-width: 390px;
+              border: 1px solid #c8c1c7;
+              border-radius: 7px;
+              background: #fff;
+              color: var(--ds-ink);
+              padding: 7px 10px;
+              font-size: 14px;
+            }
+            #dash-app .ds-fields .ds-check {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              color: var(--ds-ink);
+            }
+            #dash-app .ds-fields input[type="checkbox"] {
+              width: 18px;
+              height: 18px;
+              accent-color: var(--ds-plum);
+            }
+            #dash-app .ds-linerow {
+              display: flex;
+              gap: 15px;
+              justify-content: space-between;
+              align-items: center;
+              padding: 15px 0;
+              border-bottom: 1px solid var(--ds-rule);
+            }
+            #dash-app .ds-linerow strong,
+            #dash-app .ds-linerow small {
+              display: block;
+            }
+            #dash-app .ds-linerow small {
+              margin-top: 3px;
+              color: var(--ds-muted);
+              font-size: 12px;
+            }
+            #dash-app .ds-submit {
+              background: var(--ds-plum);
+              border: 1px solid var(--ds-plum);
+              border-radius: 7px;
+              color: white;
+              min-height: 36px;
+              padding: 7px 14px;
+              font-weight: 600;
+              justify-self: start;
+            }
+            #dash-app .ds-submit:disabled {
+              background: #e5dfe5;
+              border-color: #e5dfe5;
+              color: #615962;
+              cursor: default;
+            }
+            #dash-app .ds-feedback {
+              font-size: 12px;
+              color: var(--ds-muted);
+              margin-top: 8px;
+              min-height: 18px;
+            }
+            #dash-app .ds-formtitle {
+              margin: 0 0 10px;
+              font-size: 17px;
+            }
+            #dash-app #ds-link-form {
+              padding: 18px;
+              border: 1px solid var(--ds-rule);
+              background: #fff;
+              border-radius: 9px;
+              margin: 0 0 18px;
+            }
+            #dash-app .ds-formactions {
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-top: 6px;
+            }
+            #dash-app .ds-visually-hidden {
+              position: absolute;
+              width: 1px;
+              height: 1px;
+              padding: 0;
+              margin: -1px;
+              overflow: hidden;
+              clip-path: inset(50%);
+              white-space: nowrap;
+              border: 0;
+            }
+            #dash-app
+              :is(button, select, input, textarea, summary):focus-visible {
+              outline: 3px solid #76537f;
+              outline-offset: 2px;
+            }
+            #dash-app .ds-nav button:focus-visible {
+              outline-color: #e6c6e8;
+            }
+            @media (max-width: 860px) {
+              #dash-app .ds-long-date {
+                display: none;
+              }
+              #dash-app .ds-short-date {
+                display: inline;
+              }
+              #dash-app .ds-sort {
+                gap: 3px;
+                padding-inline: 0;
+              }
+              #dash-app .ds-sort [data-ico] {
+                width: 13px;
+              }
+              #dash-app {
+                grid-template-columns: 158px minmax(0, 1fr);
+              }
+              #dash-app .ds-rail {
+                padding-inline: 10px;
+              }
+              #dash-app .ds-work {
+                padding-inline: 22px;
+              }
+              #dash-app .ds-stamp {
+                display: none;
+              }
+            }
+            @media (max-width: 660px) {
+              #dash-app {
+                display: block;
+                min-height: 0;
+              }
+              #dash-app .ds-rail {
+                padding: 11px 14px 0;
+                gap: 7px;
+              }
+              #dash-app .ds-brand {
+                font-size: 27px;
+                margin-left: 3px;
+              }
+              #dash-app .ds-railfoot {
+                display: none;
+              }
+              #dash-app .ds-nav {
+                display: flex;
+                gap: 0;
+                flex-wrap: wrap;
+              }
+              #dash-app .ds-nav button {
+                justify-content: center;
+                gap: 5px;
+                min-height: 38px;
+                padding: 6px 8px;
+                border-radius: 6px 6px 0 0;
+                font-size: 12px;
+              }
+              #dash-app .ds-nav [data-ico] {
+                width: 13px;
+                height: 13px;
+              }
+              #dash-app .ds-nav button[data-page="settings"] {
+                margin: 0;
+              }
+              #dash-app .ds-work {
+                padding: 22px 13px;
+              }
+              #dash-app .ds-toolbar {
+                row-gap: 8px;
+              }
+              #dash-app .ds-search {
+                flex: 1;
+                min-width: 130px;
+              }
+              #dash-app .ds-count {
+                margin-left: 0;
+                width: 100%;
+              }
+              #dash-app .ds-role-col {
+                width: 50%;
+              }
+              #dash-app .ds-status-col {
+                width: 31%;
+              }
+              #dash-app .ds-last,
+              #dash-app th:last-child,
+              #dash-app td.ds-expand-cell {
+                display: none;
+              }
+              #dash-app td,
+              #dash-app th {
+                padding: 0 4px;
+              }
+              #dash-app td:first-child,
+              #dash-app th:first-child {
+                padding-left: 8px;
+              }
+              #dash-app .ds-role strong {
+                font-size: 13px;
+              }
+              #dash-app .ds-state {
+                gap: 4px;
+                font-size: 11px;
+              }
+              #dash-app .ds-date {
+                font-size: 11px;
+              }
+              #dash-app .ds-linerow {
+                flex-wrap: wrap;
+              }
+              #dash-app .ds-navrow {
+                margin-top: 19px;
+                row-gap: 0;
+              }
+              #dash-app .ds-tabs {
+                gap: 15px;
+              }
+            }
+            @media (max-width: 380px) {
+              #dash-app .ds-nav button {
+                font-size: 11px;
+                padding-inline: 5px;
+              }
+              #dash-app .ds-date-col,
+              #dash-app th.ds-date-cell,
+              #dash-app td.ds-date-cell {
+                display: none;
+              }
+              #dash-app .ds-role-col {
+                width: 62%;
+              }
+              #dash-app .ds-status-col {
+                width: 38%;
+              }
+            }
+          </style>
+          <div id="dash-app">
+            <aside class="ds-rail">
+              <div class="ds-brand">Odos</div>
+              <nav class="ds-nav" aria-label="Dashboard">
+                <button
+                  type="button"
+                  data-page="applications"
+                  aria-current="page"
+                >
+                  <span data-ico="applications"></span>Applications
+                </button>
+                <button type="button" data-page="profile">
+                  <span data-ico="profile"></span>Profile
+                </button>
+                <button type="button" data-page="answers">
+                  <span data-ico="answers"></span>Saved answers
+                </button>
+                <button type="button" data-page="settings">
+                  <span data-ico="settings"></span>Settings
+                </button>
+              </nav>
+              <p class="ds-railfoot">
+                <span data-ico="device"></span>On this device
+              </p>
+            </aside>
+            <div class="ds-work">
+              <div data-ds-view="applications">
+                <h2 class="ds-title" tabindex="-1">Applications</h2>
+                <div class="ds-navrow">
+                  <div
+                    class="ds-tabs"
+                    role="group"
+                    aria-label="Application list"
+                  >
+                    <button
+                      type="button"
+                      data-list="active"
+                      aria-pressed="true"
+                    >
+                      Active
+                    </button>
+                    <button
+                      type="button"
+                      data-list="archive"
+                      aria-pressed="false"
+                    >
+                      Archive
+                    </button>
+                    <button
+                      type="button"
+                      data-list="links"
+                      aria-pressed="false"
+                    >
+                      Applied links
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    id="ds-add"
+                    class="ds-link-action"
+                    aria-expanded="false"
+                    aria-controls="ds-link-form"
+                  >
+                    <span data-ico="plus"></span>Log applied link
+                  </button>
+                </div>
+                <form id="ds-link-form" hidden>
+                  <h3 class="ds-formtitle">Log an applied link</h3>
+                  <div class="ds-fields">
+                    <label
+                      >Company<input name="company" required maxlength="60"
+                    /></label>
+                    <label
+                      >Role<input name="job" required maxlength="90"
+                    /></label>
+                    <label
+                      >Posting URL<input
+                        name="url"
+                        required
+                        type="url"
+                        placeholder="https://"
+                    /></label>
+                    <div class="ds-formactions">
+                      <button class="ds-submit" type="submit">
+                        Add to applied links</button
+                      ><button class="ds-dismiss" type="button" id="ds-cancel">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </form>
+                <div class="ds-toolbar">
+                  <label class="ds-search"
+                    ><span data-ico="search"></span
+                    ><span class="ds-visually-hidden"
+                      >Search applications by company or role</span
+                    ><input
+                      id="ds-search"
+                      type="search"
+                      placeholder="Search company or role"
+                      autocomplete="off"
+                  /></label>
+                  <select
+                    id="ds-filter"
+                    class="ds-select"
+                    aria-label="Filter applications by status"
+                  >
+                    <option value="">All statuses</option>
+                    <option>Prefilled</option>
+                    <option>Submitted</option>
+                    <option>Interviewing</option>
+                    <option>Offer</option>
+                    <option>Rejected</option>
+                    <option>Withdrawn</option>
+                    <option>Abandoned</option>
+                  </select>
+                  <span id="ds-count" class="ds-count" role="status"></span>
+                </div>
+                <div class="ds-grid" id="ds-grid">
+                  <table>
+                    <caption class="ds-visually-hidden">
+                      Application history. Last recorded shows the submission
+                      date when available, otherwise the prefill date.
+                    </caption>
+                    <colgroup>
+                      <col class="ds-role-col" />
+                      <col class="ds-status-col" />
+                      <col class="ds-date-col" />
+                      <col class="ds-last" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col">Role &amp; company</th>
+                        <th id="ds-status-heading" scope="col">Status</th>
+                        <th
+                          scope="col"
+                          class="ds-date-cell"
+                          aria-sort="descending"
+                        >
+                          <button
+                            class="ds-sort"
+                            type="button"
+                            id="ds-sort"
+                            aria-description="Sortable"
+                            title="Submission date if available, otherwise prefill date"
+                          >
+                            <span class="ds-long-date">Last recorded</span
+                            ><span class="ds-short-date">Date</span>
+                            <span data-ico="down"></span>
+                          </button>
+                        </th>
+                        <th scope="col" class="ds-last">
+                          <span class="ds-visually-hidden">Details</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody id="ds-rows"></tbody>
+                  </table>
+                </div>
+                <div id="ds-empty" class="ds-empty" hidden>
+                  <p>No matching applications.</p>
+                  <button type="button" class="ds-dismiss">
+                    Clear filters
+                  </button>
+                </div>
+                <p class="ds-oneline" id="ds-hint" hidden></p>
+              </div>
+              <div data-ds-view="profile" hidden>
+                <h2 class="ds-title" tabindex="-1">Profile</h2>
+                <div class="ds-section ds-fields">
+                  <details open>
+                    <summary>Application preferences</summary>
+                    <label
+                      >Availability<input
+                        type="text"
+                        autocomplete="off"
+                        placeholder="e.g. Two weeks after offer"
+                        id="ds-availability"
+                    /></label>
+                  </details>
+                  <details>
+                    <summary>Documents</summary>
+                    <p class="ds-oneline">
+                      No résumé or cover letter is attached to this sample
+                      profile.
+                    </p>
+                  </details>
+                  <details>
+                    <summary>Experience &amp; education</summary>
+                    <p class="ds-oneline">
+                      No experience or education entries in this sample.
+                    </p>
+                  </details>
+                  <button
+                    class="ds-submit"
+                    id="ds-save-profile"
+                    type="button"
+                    disabled
+                  >
+                    Save changes
+                  </button>
+                </div>
+                <p class="ds-feedback" id="ds-profile-status" role="status">
+                  No unsaved changes.
+                </p>
+              </div>
+              <div data-ds-view="answers" hidden>
+                <h2 class="ds-title" tabindex="-1">Saved answers</h2>
+                <div class="ds-section">
+                  <div class="ds-linerow">
+                    <div>
+                      <strong>Can you attend a team workshop?</strong
+                      ><small>Northline Studio · Yes, remotely</small>
+                    </div>
+                    <select
+                      class="ds-select"
+                      aria-label="How to use the workshop answer"
+                      data-ds-answer
+                    >
+                      <option>Review first</option>
+                      <option>Autofill</option>
+                    </select>
+                  </div>
+                  <div class="ds-linerow">
+                    <div>
+                      <strong>What is your preferred work schedule?</strong
+                      ><small>All employers · Flexible hours</small>
+                    </div>
+                    <select
+                      class="ds-select"
+                      aria-label="How to use the schedule answer"
+                      data-ds-answer
+                    >
+                      <option>Autofill</option>
+                      <option>Review first</option>
+                    </select>
+                  </div>
+                </div>
+                <p id="ds-answer-status" class="ds-feedback" role="status"></p>
+              </div>
+              <div data-ds-view="settings" hidden>
+                <h2 class="ds-title" tabindex="-1">Settings</h2>
+                <div class="ds-section ds-fields">
+                  <div class="ds-linerow">
+                    <div>
+                      <strong>Multi-page applications</strong
+                      ><small
+                        >Choose when Odos moves to the next page after checking
+                        your answers.</small
+                      >
+                    </div>
+                  </div>
+                  <label class="ds-check"
+                    ><input type="checkbox" id="ds-auto" checked />Continue to
+                    the next page automatically</label
+                  >
+                  <details>
+                    <summary>Data &amp; backups</summary>
+                    <p class="ds-oneline">
+                      The installed extension can import configuration files and
+                      export a local backup. This preview uses sample data.
+                    </p>
+                  </details>
+                </div>
+                <p id="ds-setting-status" class="ds-feedback" role="status"></p>
+              </div>
+            </div>
+          </div>
+          <script>
+            (() => {
+              const app = document.querySelector("#dash-app");
+              const $ = (selector) => app.querySelector(selector);
+              const attrs = {
+                applications:
+                  '<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12c5 3 13 3 18 0"/>',
+                profile:
+                  '<circle cx="12" cy="8" r="3.5"/><path d="M4 21v-2a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v2"/>',
+                answers:
+                  '<path d="M21 13a3 3 0 0 1-3 3H9l-6 5V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3zM7 8h10M7 12h6"/>',
+                settings:
+                  '<path d="M4 6h8m4 0h4M4 12h2m4 0h10M4 18h9m4 0h3"/><circle cx="14" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>',
+                device:
+                  '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+                plus: '<path d="M12 5v14M5 12h14"/>',
+                search:
+                  '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+                down: '<path d="M12 4v15m-5-5 5 5 5-5"/>',
+                up: '<path d="M12 20V5m-5 5 5-5 5 5"/>',
+                next: '<path d="m9 5 7 7-7 7"/>',
+              };
+              const icon = (name) =>
+                '<svg aria-hidden="true" viewBox="0 0 24 24">' +
+                attrs[name] +
+                "</svg>";
+              app.querySelectorAll("[data-ico]").forEach((el) => {
+                el.setAttribute("aria-hidden", "true");
+                el.innerHTML = icon(el.dataset.ico);
+              });
+              const demoDate = "2026-12-01";
+              const records = [
+                {
+                  id: 1,
+                  role: "Product Designer",
+                  co: "Northline Studio",
+                  tone: "plum",
+                  status: "Prefilled",
+                  platform: "Greenhouse",
+                  date: "2026-12-01",
+                  prefilled: "2026-12-01",
+                  note: "Review the portfolio question before submitting.",
+                },
+                {
+                  id: 2,
+                  role: "Interaction Designer",
+                  co: "Fieldwork",
+                  tone: "green",
+                  status: "Submitted",
+                  platform: "Lever",
+                  date: "2026-11-26",
+                  prefilled: "2026-11-25",
+                  submitted: "2026-11-26",
+                },
+                {
+                  id: 3,
+                  role: "Design Researcher",
+                  co: "Goodform",
+                  tone: "sand",
+                  status: "Interviewing",
+                  platform: "Ashby",
+                  date: "2026-11-19",
+                  prefilled: "2026-11-18",
+                  submitted: "2026-11-19",
+                  note: "Review submitted answers before the conversation.",
+                },
+                {
+                  id: 4,
+                  role: "UX Designer",
+                  co: "Assembly House",
+                  tone: "blue",
+                  status: "Submitted",
+                  platform: "Workday",
+                  date: "2026-11-14",
+                  prefilled: "2026-11-13",
+                  submitted: "2026-11-14",
+                },
+                {
+                  id: 5,
+                  role: "Product Design Associate",
+                  co: "Westport Labs",
+                  tone: "plum",
+                  status: "Prefilled",
+                  platform: "Ashby",
+                  date: "2026-11-09",
+                  prefilled: "2026-11-09",
+                },
+                {
+                  id: 6,
+                  role: "Product Designer",
+                  co: "Grain Studio",
+                  tone: "sand",
+                  status: "Submitted",
+                  platform: "Greenhouse",
+                  date: "2026-08-13",
+                  prefilled: "2026-08-12",
+                  submitted: "2026-08-13",
+                  archive: true,
+                },
+                {
+                  id: 7,
+                  role: "Design Engineer",
+                  co: "Quiet Systems",
+                  tone: "blue",
+                  status: "Recorded",
+                  platform: "Manual entry",
+                  date: "2026-11-21",
+                  submitted: "2026-11-21",
+                  manual: true,
+                },
+              ];
+              function localDate(value, long = false) {
+                return value
+                  ? new Intl.DateTimeFormat("en-US", {
+                      month: long ? "long" : "short",
+                      day: "numeric",
+                      ...(long ? { year: "numeric" } : {}),
+                    }).format(new Date(value + "T12:00:00"))
+                  : "—";
+              }
+              let list = "active",
+                openRecord = null,
+                ascending = false;
+              const isLink = (r) => r.manual || r.submitted;
+              function matching() {
+                const query = $("#ds-search").value.trim().toLowerCase(),
+                  status = $("#ds-filter").value;
+                return records
+                  .filter(
+                    (r) =>
+                      (list === "links"
+                        ? isLink(r) && !r.archive
+                        : !r.manual && !!r.archive === (list === "archive")) &&
+                      (list === "links" || !status || r.status === status) &&
+                      (r.co + " " + r.role).toLowerCase().includes(query),
+                  )
+                  .sort((a, b) =>
+                    ascending
+                      ? a.date.localeCompare(b.date)
+                      : b.date.localeCompare(a.date),
+                  );
+              }
+              function make(tag, text, cls) {
+                const el = document.createElement(tag);
+                if (text !== undefined) el.textContent = text;
+                if (cls) el.className = cls;
+                return el;
+              }
+              function rowFocus(id) {
+                $("#ds-rows")
+                  .querySelector('[data-open="' + id + '"]')
+                  ?.focus({ preventScroll: true });
+              }
+              function toggle(id, button) {
+                openRecord = openRecord === id ? null : id;
+                render();
+                if (button?.classList.contains("ds-expand"))
+                  $("#ds-rows")
+                    .querySelector('[data-arrow="' + id + '"]')
+                    ?.focus({ preventScroll: true });
+                else rowFocus(id);
+              }
+              function render() {
+                const rows = $("#ds-rows");
+                rows.replaceChildren();
+                const matches = matching();
+                $("#ds-grid").hidden = !matches.length;
+                $("#ds-empty").hidden = !!matches.length;
+                $("#ds-count").textContent =
+                  matches.length +
+                  " " +
+                  (list === "links"
+                    ? matches.length === 1
+                      ? "link"
+                      : "links"
+                    : matches.length === 1
+                      ? "application"
+                      : "applications");
+                $("#ds-empty p").textContent =
+                  list === "links"
+                    ? "No matching applied links."
+                    : "No matching applications.";
+                $("#ds-filter").hidden = list === "links";
+                $("#ds-status-heading").textContent =
+                  list === "links" ? "Source" : "Status";
+                const heading = $("#ds-sort").closest("th");
+                heading.setAttribute(
+                  "aria-sort",
+                  ascending ? "ascending" : "descending",
+                );
+                $("#ds-sort [data-ico]").innerHTML = icon(
+                  ascending ? "up" : "down",
+                );
+                $("#ds-hint").hidden = list === "active";
+                $("#ds-hint").textContent =
+                  list === "archive"
+                    ? "Submitted applications move here after 90 days."
+                    : "These links help Odos recognize an application you already submitted.";
+                for (const r of matches) {
+                  const row = make("tr", undefined, "ds-entry"),
+                    name = make("td"),
+                    status = make("td"),
+                    date = make(
+                      "td",
+                      localDate(r.date),
+                      "ds-date ds-date-cell",
+                    ),
+                    actions = make("td", undefined, "ds-expand-cell");
+                  const btn = make("button", undefined, "ds-role");
+                  btn.type = "button";
+                  btn.dataset.open = r.id;
+                  const arrow = make("button", undefined, "ds-expand");
+                  arrow.type = "button";
+                  arrow.dataset.arrow = r.id;
+                  arrow.setAttribute(
+                    "aria-label",
+                    "Details for " + r.role + " at " + r.co,
+                  );
+                  for (const launcher of [btn, arrow]) {
+                    launcher.setAttribute(
+                      "aria-expanded",
+                      String(openRecord === r.id),
+                    );
+                    launcher.setAttribute("aria-controls", "ds-detail-" + r.id);
+                    launcher.addEventListener("click", () =>
+                      toggle(r.id, launcher),
+                    );
+                  }
+                  const stamp = make("span", r.co.charAt(0), "ds-stamp");
+                  stamp.dataset.tone = r.tone;
+                  stamp.setAttribute("aria-hidden", "true");
+                  const label = make("span");
+                  label.append(make("strong", r.role), make("small", r.co));
+                  btn.append(stamp, label);
+                  name.append(btn);
+                  const state = make(
+                    "span",
+                    list === "links"
+                      ? r.manual
+                        ? "Manual entry"
+                        : "Odos"
+                      : r.status,
+                    list === "links" ? "" : "ds-state",
+                  );
+                  state.dataset.status = r.status;
+                  status.append(state);
+                  const indicator = make("span");
+                  indicator.dataset.ico = "next";
+                  indicator.innerHTML = icon("next");
+                  arrow.append(indicator);
+                  actions.append(arrow);
+                  row.append(name, status, date, actions);
+                  rows.append(row);
+                  const extra = make("tr");
+                  extra.id = "ds-detail-" + r.id;
+                  extra.hidden = openRecord !== r.id;
+                  const cell = make("td", undefined, "ds-detail-cell");
+                  cell.colSpan = 4;
+                  const group = make("div", undefined, "ds-detail");
+                  for (const [key, val] of [
+                    ["Platform", r.platform],
+                    [
+                      "Prefilled",
+                      r.prefilled ? localDate(r.prefilled, true) : "",
+                    ],
+                    [
+                      "Submitted",
+                      r.submitted
+                        ? localDate(r.submitted, true)
+                        : "Awaiting submission",
+                    ],
+                    ["Note", r.note || ""],
+                    ["Posting", r.url || ""],
+                  ]) {
+                    if (!val) continue;
+                    const entry = make("p");
+                    entry.append(
+                      make("small", key),
+                      document.createTextNode(val),
+                    );
+                    group.append(entry);
+                  }
+                  cell.append(group);
+                  extra.append(cell);
+                  rows.append(extra);
+                }
+              }
+              app.querySelectorAll(".ds-nav button").forEach((button) =>
+                button.addEventListener("click", () => {
+                  app.querySelectorAll(".ds-nav button").forEach((b) => {
+                    if (b === button) b.setAttribute("aria-current", "page");
+                    else b.removeAttribute("aria-current");
+                  });
+                  app.querySelectorAll("[data-ds-view]").forEach((view) => {
+                    view.hidden = view.dataset.dsView !== button.dataset.page;
+                    if (!view.hidden)
+                      view.querySelector("h2").focus({ preventScroll: true });
+                  });
+                }),
+              );
+              function selectList(next) {
+                list = next;
+                openRecord = null;
+                $("#ds-filter").value = "";
+                $("#ds-search").value = "";
+                app
+                  .querySelectorAll("[data-list]")
+                  .forEach((b) =>
+                    b.setAttribute(
+                      "aria-pressed",
+                      String(b.dataset.list === list),
+                    ),
+                  );
+                render();
+              }
+              app
+                .querySelectorAll("[data-list]")
+                .forEach((b) =>
+                  b.addEventListener("click", () => selectList(b.dataset.list)),
+                );
+              $("#ds-filter").addEventListener("change", render);
+              $("#ds-search").addEventListener("input", render);
+              $("#ds-sort").addEventListener("click", () => {
+                ascending = !ascending;
+                const body = $("#ds-rows");
+                for (const item of matching()) {
+                  const detail = $("#ds-detail-" + item.id);
+                  if (detail)
+                    body.append(detail.previousElementSibling, detail);
+                }
+                $("#ds-sort")
+                  .closest("th")
+                  .setAttribute(
+                    "aria-sort",
+                    ascending ? "ascending" : "descending",
+                  );
+                $("#ds-sort [data-ico]").innerHTML = icon(
+                  ascending ? "up" : "down",
+                );
+              });
+              window.addEventListener("odos:open-application", (event) => {
+                const company =
+                  typeof event.detail === "string"
+                    ? event.detail
+                    : event.detail?.company;
+                const found = records.find(
+                  (r) =>
+                    r.co.toLowerCase() ===
+                    String(company || "")
+                      .trim()
+                      .toLowerCase(),
+                );
+                if (!found) return;
+                $('.ds-nav [data-page="applications"]').click();
+                selectList(
+                  found.manual ? "links" : found.archive ? "archive" : "active",
+                );
+                openRecord = found.id;
+                render();
+                rowFocus(found.id);
+              });
+              $("#ds-empty button").addEventListener("click", () => {
+                $("#ds-filter").value = "";
+                $("#ds-search").value = "";
+                render();
+                $("#ds-search").focus();
+              });
+              function showForm(open) {
+                $("#ds-add").setAttribute("aria-expanded", String(open));
+                $("#ds-link-form").hidden = !open;
+                if (open) $("#ds-link-form input").focus();
+                else $("#ds-add").focus();
+              }
+              $("#ds-add").addEventListener("click", () =>
+                showForm($("#ds-link-form").hidden),
+              );
+              $("#ds-cancel").addEventListener("click", () => showForm(false));
+              $("#ds-link-form").addEventListener("submit", (ev) => {
+                ev.preventDefault();
+                const form = ev.currentTarget,
+                  fields = new FormData(form);
+                const url = String(fields.get("url")).trim(),
+                  co = String(fields.get("company")).trim(),
+                  role = String(fields.get("job")).trim();
+                if (!co || !role || !/^https?:\/\//i.test(url)) {
+                  const input = form.elements.namedItem(
+                    !co ? "company" : !role ? "job" : "url",
+                  );
+                  input.setCustomValidity(
+                    !co || !role
+                      ? "Enter a name."
+                      : "Enter an HTTP or HTTPS posting URL.",
+                  );
+                  input.reportValidity();
+                  return;
+                }
+                records.push({
+                  id: records.length + 1,
+                  role,
+                  co,
+                  url,
+                  tone: "plum",
+                  status: "Recorded",
+                  platform: "Manual entry",
+                  date: demoDate,
+                  submitted: demoDate,
+                  manual: true,
+                });
+                form.reset();
+                showForm(false);
+                selectList("links");
+              });
+              $("#ds-link-form").addEventListener("input", (event) =>
+                event.target.setCustomValidity?.(""),
+              );
+              let savedAvailability = "";
+              $("#ds-availability").addEventListener("input", () => {
+                const dirty = $("#ds-availability").value !== savedAvailability;
+                $("#ds-save-profile").disabled = !dirty;
+                $("#ds-profile-status").textContent = dirty
+                  ? "Unsaved changes."
+                  : "No unsaved changes.";
+              });
+              $("#ds-save-profile").addEventListener("click", () => {
+                savedAvailability = $("#ds-availability").value;
+                $("#ds-save-profile").disabled = true;
+                $("#ds-profile-status").textContent =
+                  "Changes saved for this preview.";
+              });
+              app.querySelectorAll("[data-ds-answer]").forEach((sel) =>
+                sel.addEventListener("change", () => {
+                  $("#ds-answer-status").textContent =
+                    "Answer preference updated for this preview.";
+                }),
+              );
+              $("#ds-auto").addEventListener("change", () => {
+                $("#ds-setting-status").textContent = $("#ds-auto").checked
+                  ? "Odos will continue after each page is checked."
+                  : "Odos will wait for you on each page.";
+              });
+              render();
+            })();
+          </script>
+        </section>
+      </main>
+      <footer class="study-footer">
+        <span>Interactive preview with fictional data</span
+        ><a href="odos-interface-research.md">Design notes</a>
+      </footer>
+    </div>
+    <script>
+      (() => {
+        const screens = Array.from(
+          document.querySelectorAll("main > .surface"),
+        );
+        const links = Array.from(document.querySelectorAll(".study-nav a"));
+        function display(screen, focus) {
+          screens.forEach((section) => {
+            section.hidden = section !== screen;
+          });
+          links.forEach((link) => {
+            if (link.hash === "#" + screen.id)
+              link.setAttribute("aria-current", "page");
+            else link.removeAttribute("aria-current");
+          });
+          if (focus) screen.focus({ preventScroll: true });
+        }
+        window.showSurface = function (id, focus = true) {
+          const screen = screens.find((section) => section.id === id);
+          if (!screen) return;
+          if (location.hash !== "#" + id) history.pushState(null, "", "#" + id);
+          display(screen, focus);
+          window.scrollTo(0, 0);
+        };
+        links.forEach((link) =>
+          link.addEventListener("click", (event) => {
+            if (
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            window.showSurface(link.hash.slice(1));
+          }),
+        );
+        function restore() {
+          const screen = screens.find(
+            (section) => "#" + section.id === location.hash,
+          );
+          if (screen || !location.hash) display(screen || screens[0], false);
+        }
+        window.addEventListener("popstate", restore);
+        window.addEventListener("hashchange", restore);
+        restore();
+      })();
+    </script>
+  </body>
+</html>

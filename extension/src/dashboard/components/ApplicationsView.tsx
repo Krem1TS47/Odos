@@ -1,138 +1,196 @@
-import React, { useState, useEffect } from 'react';
-import { Application, ApplicationStatus, Job, ApplicationAudit } from '../../core/models';
+import React, { useEffect, useRef, useState } from 'react';
+import { Application, ApplicationStatus, ApplicationStatusSchema, Job, ApplicationAudit, submissionDate } from '../../core/models';
 import { repository } from '../../core/storage/repository';
 import { SUBMISSION_RETENTION_MS } from '../../core/submissionRetention';
-import { Briefcase, Eye, MessageSquare, ExternalLink, Search, ArrowUpDown, ShieldCheck, Plus, Trash2, Link2 } from 'lucide-react';
+import type { DashboardRecord } from '../../core/dashboardRoute';
+import { ArrowDown, ArrowUp, ChevronRight, ExternalLink, Plus, Search } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Label } from '../../components/ui/label';
-import { Badge } from '../../components/ui/badge';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter
-} from '../../components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../../components/ui/dialog';
 
 interface Props {
   applications: Application[];
   jobs: Job[];
   onUpdate: () => void;
+  record?: DashboardRecord;
+  onLeaveRecord?: () => void;
 }
 
-const ALL_STATUSES: ApplicationStatus[] = [
-  'prefilled',
-  'submitted',
-  'interviewing',
-  'offer',
-  'rejected',
-  'withdrawn',
-  'abandoned'
-];
+type ListName = 'active' | 'archive' | 'links';
+type Sort = 'newest' | 'oldest' | 'company';
+const dates = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const shortDates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+function formatDate(date: string, short = false) {
+  const time = Date.parse(date);
+  return Number.isFinite(time) ? (short ? shortDates : dates).format(time) : 'Unknown';
+}
+function statusLabel(status: string) { return status.charAt(0).toUpperCase() + status.slice(1); }
+function displaySource(source: ApplicationAudit['source']) {
+  return { manual: 'Manual entry', extension: 'Odos', auto_detection: 'Confirmation page' }[source];
+}
+function postingLink(url?: string) {
+  if (!url) return;
+  try {
+    const value = new URL(url);
+    if (value.protocol === 'https:' || value.protocol === 'http:') return value;
+  } catch {}
+}
 
-export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate }) => {
-  const [activeSubView, setActiveSubView] = useState<'applications' | 'audit_log'>('applications');
-  const [showArchived, setShowArchived] = useState(false);
-  const [filterStatus, setFilterStatus] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'company'>('date_desc');
+interface HistoryRowProps {
+  id: string;
+  kind: 'application' | 'audit';
+  title: string;
+  company: string;
+  state: string;
+  recorded: string;
+  open: boolean;
+  protectedPosting?: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}
+
+function HistoryRow({ id, kind, title, company, state, recorded, open, protectedPosting, onToggle, children }: HistoryRowProps) {
+  const key = kind + '-' + id;
+  return (
+    <>
+      <tr data-application-id={kind === 'application' ? id : undefined} data-audit-id={kind === 'audit' ? id : undefined}
+        className={open ? 'history-row is-open' : 'history-row'}>
+        <th scope="row">
+          <button type="button" id={'open-' + key} className="record-name" onClick={onToggle}
+            aria-expanded={open} aria-controls={'detail-' + key}>
+            <span aria-hidden="true" className="company-initial" data-tone={company.charCodeAt(0) % 4}>
+              {company.charAt(0).toUpperCase()}
+            </span>
+            <span><strong>{title}</strong><small>{company}</small></span>
+          </button>
+        </th>
+        <td>
+          <span data-status={state} className="record-status">
+            <span aria-hidden="true" className="status-dot" />
+            {state}
+          </span>
+          {protectedPosting && <span className="sr-only">Duplicate applications blocked</span>}
+        </td>
+        <td className="record-date"><time dateTime={recorded} title={formatDate(recorded)}>{formatDate(recorded, true)}</time></td>
+        <td className="record-arrow"><button type="button" aria-label={'Details for ' + title + ' at ' + company}
+          aria-expanded={open} aria-controls={'detail-' + key} onClick={onToggle}><ChevronRight size={16} aria-hidden="true" /></button></td>
+      </tr>
+      <tr id={'detail-' + key} hidden={!open} className="history-detail">
+        <td colSpan={4}>{open && children}</td>
+      </tr>
+    </>
+  );
+}
+
+export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate, record, onLeaveRecord }) => {
+  const [list, setList] = useState<ListName>('active');
+  const [archivedLinks, setArchivedLinks] = useState(false);
+  const [expanded, setExpanded] = useState<string>();
+  const [filterStatus, setFilterStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<Sort>('newest');
   const [snapshotModalApp, setSnapshotModalApp] = useState<{ app: Application; job?: Job } | null>(null);
   const [notesModalApp, setNotesModalApp] = useState<{ app: Application; job?: Job; noteText: string } | null>(null);
-
-  // Auditing state
-  const [audits, setAudits] = useState<ApplicationAudit[]>([]);
-  const [auditSearchQuery, setAuditSearchQuery] = useState<string>('');
+  const [audits, setAudits] = useState<ApplicationAudit[] | null>(null);
+  const [auditError, setAuditError] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const refreshAudits = () => setRefresh(value => value + 1);
   const [isAddAuditModalOpen, setIsAddAuditModalOpen] = useState(false);
   const [newAuditUrl, setNewAuditUrl] = useState('');
   const [newAuditCompany, setNewAuditCompany] = useState('');
   const [newAuditTitle, setNewAuditTitle] = useState('');
   const [newAuditNotes, setNewAuditNotes] = useState('');
+  const [missingRecord, setMissingRecord] = useState(false);
+  const handled = useRef<string>();
+  const focusRequest = useRef<string>();
+  useEffect(() => {
+    let active = true;
+    repository.listApplicationAudits().then(items => {
+      if (active) { setAudits(items); setAuditError(false); }
+    }).catch(() => { if (active) setAuditError(true); });
+    return () => { active = false; };
+  }, [applications, refresh]);
 
-  const loadAudits = async () => {
-    try {
-      const list = await repository.listApplicationAudits();
-      setAudits(list);
-    } catch (err) {
-      console.warn('[Odos] Could not load application audits:', err);
+  useEffect(() => {
+    const { applicationId, auditId } = record || {};
+    const key = applicationId ? 'application-' + applicationId : auditId ? 'audit-' + auditId : undefined;
+    if (!key) { handled.current = undefined; setMissingRecord(false); return; }
+    if (!applicationId && !audits) { setList('links'); return; }
+    const item = applicationId ? applications.find(app => app.id === applicationId) : audits?.find(audit => audit.id === auditId);
+    const selection = key + (item?.archivedAt ? '/archive' : '/active');
+    if (item && handled.current === selection) return;
+    setList(applicationId ? (item?.archivedAt ? 'archive' : 'active') : 'links');
+    setArchivedLinks(Boolean(item?.archivedAt));
+    setSearch(''); setFilterStatus('');
+    setMissingRecord(!item);
+    setExpanded(item ? key : undefined);
+    handled.current = item ? selection : undefined;
+    focusRequest.current = item ? key : undefined;
+  }, [record, applications, audits]);
+
+  useEffect(() => {
+    if (expanded && focusRequest.current === expanded) {
+      document.getElementById('open-' + expanded)?.focus();
+      focusRequest.current = undefined;
     }
-  };
+  }, [expanded, list, archivedLinks]);
 
   useEffect(() => {
-    loadAudits();
-  }, [applications]);
-
-  useEffect(() => {
-    const submissionDates = [
-      ...applications.filter(app => app.status === 'submitted' && !app.archivedAt).map(app => app.submittedAt || app.prefilledAt),
-      ...audits.filter(audit => !audit.archivedAt).map(audit => audit.appliedAt)
+    const dates = [
+      ...applications.filter(app => app.status === 'submitted' && !app.archivedAt).map(app => submissionDate(app)),
+      ...(audits || []).filter(audit => !audit.archivedAt).map(audit => audit.appliedAt)
     ];
-    const nextExpiry = submissionDates.reduce((next, date) => {
-      const expiry = Date.parse(date) + SUBMISSION_RETENTION_MS;
-      return Number.isFinite(expiry) ? Math.min(next, expiry) : next;
+    const next = dates.reduce((soonest, date) => {
+      const expiry = Date.parse(date || '') + SUBMISSION_RETENTION_MS;
+      return Number.isFinite(expiry) ? Math.min(soonest, expiry) : soonest;
     }, Infinity);
-    if (!Number.isFinite(nextExpiry)) return;
-    // Browsers cap a single timeout at just under 25 days.
-    const delay = Math.min(Math.max(0, nextExpiry - Date.now()), 2_147_483_647);
+    if (!Number.isFinite(next)) return;
+    const delay = Math.min(Math.max(0, next - Date.now()), 2_147_483_647);
     const timer = window.setTimeout(onUpdate, delay);
     return () => window.clearTimeout(timer);
   }, [applications, audits, onUpdate]);
 
-  const jobsMap = new Map(jobs.map((j) => [j.id, j]));
-  const visibleApps = applications.filter(app => Boolean(app.archivedAt) === showArchived);
-  const visibleAudits = audits.filter(audit => Boolean(audit.archivedAt) === showArchived);
+  const clearTarget = () => {
+    if (record) onLeaveRecord?.();
+    setMissingRecord(false);
+  };
+  const chooseList = (next: ListName, archived = list === 'archive') => {
+    clearTarget();
+    setList(next);
+    setArchivedLinks(archived);
+    setExpanded(undefined);
+    setFilterStatus(''); setSearch('');
+  };
+  const toggle = (key: string) => {
+    clearTarget();
+    setExpanded(current => current === key ? undefined : key);
+  };
 
-  // Applications Filtering
-  const filteredApps = visibleApps.filter((app) => {
-    if (filterStatus !== 'all' && app.status !== filterStatus) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const job = jobsMap.get(app.jobId);
-      const company = (job?.company || '').toLowerCase();
-      const title = (job?.title || '').toLowerCase();
-      if (!company.includes(q) && !title.includes(q)) {
-        return false;
-      }
-    }
-    return true;
-  });
-
-  // Applications Sorting
-  filteredApps.sort((a, b) => {
-    if (sortBy === 'date_desc') {
-      return new Date(b.prefilledAt).getTime() - new Date(a.prefilledAt).getTime();
-    }
-    if (sortBy === 'date_asc') {
-      return new Date(a.prefilledAt).getTime() - new Date(b.prefilledAt).getTime();
-    }
-    if (sortBy === 'company') {
-      const compA = jobsMap.get(a.jobId)?.company || '';
-      const compB = jobsMap.get(b.jobId)?.company || '';
-      return compA.localeCompare(compB);
-    }
-    return 0;
-  });
-
-  // Audit Log Filtering
-  const filteredAudits = visibleAudits.filter((audit) => {
-    if (!auditSearchQuery.trim()) return true;
-    const q = auditSearchQuery.toLowerCase();
-    return (
-      audit.company.toLowerCase().includes(q) ||
-      audit.title.toLowerCase().includes(q) ||
-      audit.url.toLowerCase().includes(q)
-    );
-  });
-
+  const jobsMap = new Map(jobs.map(job => [job.id, job]));
+  const query = search.trim().toLowerCase();
+  const isLinks = list === 'links';
+  const archived = isLinks ? archivedLinks : list === 'archive';
+  const compare = (dateA: string, companyA: string, dateB: string, companyB: string) =>
+    sort === 'company' ? companyA.localeCompare(companyB) :
+      sort === 'oldest' ? Date.parse(dateA) - Date.parse(dateB) : Date.parse(dateB) - Date.parse(dateA);
+  const filteredApps = applications.filter(app => {
+    const job = jobsMap.get(app.jobId);
+    return Boolean(app.archivedAt) === archived && (!filterStatus || app.status === filterStatus) &&
+      [job?.title, job?.company].join(' ').toLowerCase().includes(query);
+  }).sort((a, b) => compare(submissionDate(a) || a.prefilledAt, jobsMap.get(a.jobId)?.company || '',
+    submissionDate(b) || b.prefilledAt, jobsMap.get(b.jobId)?.company || ''));
+  const filteredAudits = (audits || []).filter(audit => Boolean(audit.archivedAt) === archived &&
+    [audit.company, audit.title, audit.url].join(' ').toLowerCase().includes(query))
+    .sort((a, b) => compare(a.appliedAt, a.company, b.appliedAt, b.company));
+  const count = isLinks ? filteredAudits.length : filteredApps.length;
+  const hasFilters = Boolean(query || filterStatus);
   const handleStatusChange = async (appId: string, newStatus: ApplicationStatus) => {
     try {
       await repository.updateApplicationStatus(appId, newStatus);
       onUpdate();
-      loadAudits();
+      refreshAudits();
     } catch (err: any) {
       alert('Error updating status: ' + err.message);
     }
@@ -156,7 +214,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
       return;
     }
     try {
-      await repository.recordApplicationAudit({
+      const saved = await repository.recordApplicationAudit({
         url: newAuditUrl.trim(),
         company: newAuditCompany.trim(),
         title: newAuditTitle.trim(),
@@ -169,7 +227,9 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
       setNewAuditTitle('');
       setNewAuditNotes('');
       setIsAddAuditModalOpen(false);
-      loadAudits();
+      chooseList('links', Boolean(saved.archivedAt));
+      setExpanded('audit-' + saved.id);
+      refreshAudits();
       onUpdate();
     } catch (err: any) {
       alert('Failed to record audit link: ' + err.message);
@@ -182,395 +242,145 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
     }
     try {
       await repository.deleteApplicationAudit(auditId);
-      loadAudits();
+      refreshAudits();
     } catch (err: any) {
       alert('Failed to delete audit: ' + err.message);
     }
   };
 
   return (
-    <div className="space-y-5">
-      {/* Sub-view Switcher */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
-        <div className="flex items-center gap-2 mr-auto">
-          <Button
-            type="button"
-            variant={activeSubView === 'applications' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setActiveSubView('applications')}
-            className="text-xs gap-1.5 font-medium"
-          >
-            <Briefcase className="h-3.5 w-3.5" />
-            Applications
-            <Badge variant={activeSubView === 'applications' ? 'secondary' : 'outline'} className="ml-1 text-[10px] py-0 px-1 font-mono">
-              {visibleApps.length}
-            </Badge>
-          </Button>
-
-          <Button
-            type="button"
-            variant={activeSubView === 'audit_log' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setActiveSubView('audit_log')}
-            className="text-xs gap-1.5 font-medium"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Applied Links Audit Log
-            <Badge variant={activeSubView === 'audit_log' ? 'secondary' : 'outline'} className="ml-1 text-[10px] py-0 px-1 font-mono">
-              {visibleAudits.length}
-            </Badge>
-          </Button>
+    <section className="application-history" aria-label="Application history">
+      <div className="history-nav">
+        <div className="list-switch" role="group" aria-label="Application lists">
+          {(['active', 'archive', 'links'] as const).map(name => (
+            <button key={name} type="button" aria-pressed={list === name} onClick={() => chooseList(name)}>
+              {{ active: 'Active', archive: 'Archive', links: 'Applied links' }[name]}
+            </button>
+          ))}
         </div>
-
-        <select
-          aria-label="Application history"
-          value={showArchived ? 'archived' : 'active'}
-          onChange={event => setShowArchived(event.target.value === 'archived')}
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-        >
-          <option value="active">Active</option>
-          <option value="archived">Archive</option>
-        </select>
-
-        {activeSubView === 'audit_log' && !showArchived && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsAddAuditModalOpen(true)}
-            className="text-xs gap-1.5 font-normal h-8"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Applied Link
-          </Button>
-        )}
+        <button type="button" className="log-link" onClick={() => setIsAddAuditModalOpen(true)}>
+          <Plus size={15} aria-hidden="true" /> Log applied link
+        </button>
       </div>
 
-      {activeSubView === 'audit_log' ? (
-        /* AUDITED APPLIED LINKS VIEW */
-        <div className="space-y-4">
-          <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground flex items-center justify-between gap-4">
-            <div>
-              Odos blocks repeat applications for 90 days after submission. You can also record a role you applied to outside Odos.
-            </div>
-            <div className="text-[11px] font-mono shrink-0">
-              {visibleAudits.length} link{visibleAudits.length === 1 ? '' : 's'}
-            </div>
-          </div>
+      {missingRecord && <p className="dashboard-notice" role="status">This record is no longer available on this device.</p>}
+      <div className="history-toolbar">
+        <label className="history-search">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" aria-label={isLinks ? 'Search applied links' : 'Search applications'}
+            placeholder={isLinks ? 'Search company, role or link' : 'Search company or role'}
+            value={search} onChange={e => { clearTarget(); setSearch(e.target.value); }} />
+        </label>
+        {isLinks ? (
+          <select aria-label="Applied link history" value={archivedLinks ? 'archive' : 'active'}
+            onChange={e => chooseList('links', e.target.value === 'archive')}>
+            <option value="active">Active links</option><option value="archive">Archived links</option>
+          </select>
+        ) : (
+          <select aria-label="Filter applications by status" value={filterStatus} onChange={e => { clearTarget(); setFilterStatus(e.target.value); }}>
+            <option value="">All statuses</option>
+            {ApplicationStatusSchema.options.map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
+          </select>
+        )}
+        <span role="status" className="record-count">
+          {count} {isLinks ? (count === 1 ? 'link' : 'links') : (count === 1 ? 'application' : 'applications')}
+        </span>
+      </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <div className="relative flex-1 sm:w-72">
-              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="Search applied links, company, role..."
-                value={auditSearchQuery}
-                onChange={(e) => setAuditSearchQuery(e.target.value)}
-                className="pl-8 h-8 text-xs"
-              />
-            </div>
-          </div>
-
-          {filteredAudits.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
-              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-foreground mb-3">
-                <ShieldCheck className="h-5 w-5 text-emerald-600" />
-              </div>
-              <h3 className="text-sm font-semibold text-foreground">{showArchived ? 'No archived links found' : 'No applied links found'}</h3>
-              <p className="mt-1 text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-                {auditSearchQuery
-                  ? 'No applied links match your search.'
-                  : showArchived ? 'Applied links move here 90 days after their submission date.' : 'Add a link to a role you already applied to, or submit an application with Odos.'}
-              </p>
-              {!auditSearchQuery && !showArchived && (
-                <div className="mt-4">
-                  <Button size="sm" variant="outline" onClick={() => setIsAddAuditModalOpen(true)} className="text-xs gap-1.5">
-                    <Plus className="h-3.5 w-3.5" /> Add Applied Link Manually
-                  </Button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-              <table className="min-w-full divide-y divide-border text-left text-xs">
-                <thead className="bg-muted/40 font-medium text-muted-foreground">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">Company & Role</th>
-                    <th className="px-5 py-3 font-medium">Applied Link</th>
-                    <th className="px-5 py-3 font-medium">Date Applied</th>
-                    <th className="px-5 py-3 font-medium">Source</th>
-                    <th className="px-5 py-3 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {filteredAudits.map((item) => {
-                    let displayHost = '';
-                    try {
-                      displayHost = new URL(item.url).hostname;
-                    } catch {
-                      displayHost = item.url;
-                    }
-
-                    return (
-                      <tr key={item.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-5 py-3">
-                          <div className="font-medium text-foreground">{item.company}</div>
-                          <div className="text-[11px] text-muted-foreground">{item.title}</div>
-                          {item.notes && (
-                            <div className="mt-0.5 text-[10px] text-muted-foreground italic truncate max-w-xs">
-                              {item.notes}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-5 py-3">
-                          <div className="flex items-center gap-1.5 max-w-xs">
-                            <Link2 className="h-3 w-3 text-muted-foreground shrink-0" />
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-[11px] font-mono text-foreground hover:underline truncate"
-                              title={item.url}
-                            >
-                              {displayHost}
-                            </a>
-                          </div>
-                        </td>
-
-                        <td className="px-5 py-3 text-muted-foreground font-mono text-[11px]">
-                          {new Date(item.appliedAt).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric'
-                          })}
-                        </td>
-
-                        <td className="px-5 py-3">
-                          <Badge variant="outline" className="capitalize text-[10px] font-mono py-0 h-4 px-1.5">
-                            {item.source}
-                          </Badge>
-                        </td>
-
-                        <td className="px-5 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              asChild
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                            >
-                              <a href={item.url} target="_blank" rel="noreferrer" title="Open Job URL">
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </a>
-                            </Button>
-
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleDeleteAudit(item.id)}
-                              title="Remove from applied links log"
-                              className="h-7 w-7 text-muted-foreground hover:text-rose-600"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+      {isLinks && auditError ? (
+        <p role="alert" className="dashboard-notice">Applied links could not be loaded.
+          <button type="button" className="text-action" onClick={refreshAudits}>Try again</button></p>
+      ) : isLinks && !audits ? (
+        <p role="status">Loading applied links…</p>
+      ) : count === 0 ? (
+        <div className="history-empty">
+          <h2>{hasFilters ? 'No matching records' : isLinks ? 'No applied links here yet' : archived ? 'Your archive is empty' : 'No applications yet'}</h2>
+          {hasFilters
+            ? <button type="button" className="text-action" onClick={() => { setSearch(''); setFilterStatus(''); }}>Clear filters</button>
+            : !archived && <p>{isLinks ? 'Log a posting you have already applied to.' : 'Fill a job application with Odos to see it here.'}</p>}
         </div>
       ) : (
-        /* APPLICATIONS TABLE VIEW */
-        <>
-          {/* Search & Filter Controls */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {['all', 'prefilled', 'submitted', 'interviewing', 'offer', 'rejected'].map((status) => (
-                <Button
-                  key={status}
-                  type="button"
-                  variant={filterStatus === status ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterStatus(status)}
-                  className="capitalize text-xs font-normal"
-                >
-                  {status}
-                </Button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <div className="relative flex-1 sm:w-56">
-                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-                <Input
-                  type="text"
-                  placeholder="Search company or role..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-8 h-8 text-xs"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <ArrowUpDown className="h-3.5 w-3.5 flex-shrink-0" />
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as any)}
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
-                >
-                  <option value="date_desc">Newest First</option>
-                  <option value="date_asc">Oldest First</option>
-                  <option value="company">Company</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {filteredApps.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-card p-12 text-center">
-              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-foreground mb-3">
-                <Briefcase className="h-5 w-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-foreground">No applications found</h3>
-              <p className="mt-1 text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
-                {searchQuery || filterStatus !== 'all'
-                  ? 'No applications match your active search or filters.'
-                  : showArchived ? 'Submitted applications move here after 90 days.' : 'Open a job application and click Prefill in the Odos extension to track it here.'}
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-              <table className="min-w-full divide-y divide-border text-left text-xs">
-                <thead className="bg-muted/40 font-medium text-muted-foreground">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">Company & Role</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    <th className="px-5 py-3 font-medium">Prefilled</th>
-                    <th className="px-5 py-3 font-medium">Submitted</th>
-                    <th className="px-5 py-3 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {filteredApps.map((app) => {
-                    const job = jobsMap.get(app.jobId);
-                    const isProtected = app.status === 'submitted' && !app.archivedAt;
-
-                    return (
-                      <tr key={app.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-5 py-3">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-foreground">{job?.company || 'Unknown Company'}</span>
-                            {isProtected && (
-                              <span role="img" aria-label="Duplicate applications blocked" title="Duplicate applications blocked" className="text-emerald-600 text-[11px] flex items-center gap-0.5">
-                                <ShieldCheck className="h-3 w-3" />
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-muted-foreground">{job?.title || 'Job Application'}</div>
-                          {app.notes && (
-                            <div className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground italic">
-                              <MessageSquare className="h-3 w-3 flex-shrink-0" />
-                              <span className="truncate max-w-xs">{app.notes.split('\n')[0]}</span>
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-5 py-3">
-                          <select
-                            value={app.status}
-                            onChange={(e) => handleStatusChange(app.id, e.target.value as ApplicationStatus)}
-                            className="h-7 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                          >
-                            {ALL_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {st.charAt(0).toUpperCase() + st.slice(1)}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-
-                        <td className="px-5 py-3 text-muted-foreground font-mono text-[11px]">
-                          {new Date(app.prefilledAt).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric'
-                          })}
-                        </td>
-
-                        <td className="px-5 py-3 text-muted-foreground font-mono text-[11px]">
-                          {app.submittedAt
-                            ? new Date(app.submittedAt).toLocaleDateString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric'
-                              })
-                            : <span className="opacity-40">—</span>}
-                        </td>
-
-                        <td className="px-5 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {app.submittedAnswers && Object.keys(app.submittedAnswers).length > 0 && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setSnapshotModalApp({ app, job })}
-                                title="View submitted snapshot (Interview prep)"
-                                className="h-7 px-2 text-[11px] gap-1 font-normal"
-                              >
-                                <Eye className="h-3 w-3" />
-                                Answers
-                              </Button>
-                            )}
-
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setNotesModalApp({ app, job, noteText: '' })}
-                              title="Add/View notes"
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                            >
-                              <MessageSquare className="h-3.5 w-3.5" />
-                            </Button>
-
-                            {job?.url && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                asChild
-                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              >
-                                <a
-                                  href={job.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title="Open job posting URL"
-                                >
-                                  <ExternalLink className="h-3.5 w-3.5" />
-                                </a>
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
+        <div className="history-grid">
+          <table>
+            <caption className="sr-only">{isLinks ? 'Applied links by submission date' : 'Application history. Last recorded shows the submission date when available, otherwise the prefill date.'}</caption>
+            <thead><tr>
+              <th scope="col" aria-sort={sort === 'company' ? 'ascending' : undefined}>
+                <button type="button" className="sort-button" aria-label="Sort by company" onClick={() => setSort('company')}>
+                  Role &amp; company{sort === 'company' && <ArrowUp size={13} aria-hidden="true" />}
+                </button>
+              </th>
+              <th scope="col">{isLinks ? 'Source' : 'Status'}</th>
+              <th scope="col" aria-sort={sort === 'company' ? undefined : sort === 'newest' ? 'descending' : 'ascending'}>
+                <button type="button" className="sort-button" title={isLinks ? 'Date submitted' : 'Submission date if available, otherwise prefill date'}
+                  aria-label={'Sort by date, ' + (sort === 'newest' ? 'oldest first' : 'newest first')}
+                  onClick={() => setSort(sort === 'newest' ? 'oldest' : 'newest')}>
+                  <span className="date-heading">{isLinks ? 'Submitted' : 'Last recorded'}</span><span className="short-date-heading">Date</span>
+                  {sort === 'oldest' ? <ArrowUp aria-hidden="true" size={13} /> : <ArrowDown aria-hidden="true" size={13} />}
+                </button>
+              </th>
+              <th scope="col" className="record-arrow"><span className="sr-only">Details</span></th>
+            </tr></thead>
+            <tbody>
+              {isLinks ? filteredAudits.map(item => {
+                const key = 'audit-' + item.id;
+                const url = postingLink(item.url);
+                return (
+                  <HistoryRow key={key} id={item.id} kind="audit" title={item.title} company={item.company}
+                    state={displaySource(item.source)} recorded={item.appliedAt} open={expanded === key} onToggle={() => toggle(key)}>
+                    <dl className="record-facts">
+                      <div><dt>Submitted</dt><dd>{formatDate(item.appliedAt)}</dd></div>
+                      {item.archivedAt && <div><dt>Archived</dt><dd>{formatDate(item.archivedAt)}</dd></div>}
+                      {url && <div><dt>Posting</dt><dd><a href={url.href} target="_blank" rel="noreferrer">{url.hostname} <ExternalLink size={13} /></a></dd></div>}
+                      {item.notes && <div><dt>Notes</dt><dd>{item.notes}</dd></div>}
+                    </dl>
+                    <button type="button" className="text-action" onClick={() => handleDeleteAudit(item.id)}>Remove applied link</button>
+                  </HistoryRow>
+                );
+              }) : filteredApps.map(app => {
+                const job = jobsMap.get(app.jobId);
+                const url = postingLink(job?.url);
+                const key = 'application-' + app.id;
+                const submitted = app.submittedAt || (app.status === 'submitted' || app.events?.some(e => e.type === 'status_change' && e.data?.to === 'submitted') ? submissionDate(app) : undefined);
+                const title = job?.title || 'Job application';
+                const company = job?.company || 'Unknown company';
+                const protectedPosting = app.status === 'submitted' && !app.archivedAt;
+                return (
+                  <HistoryRow key={key} id={app.id} kind="application" title={title} company={company}
+                    state={statusLabel(app.status)} recorded={submitted || app.prefilledAt} open={expanded === key}
+                    protectedPosting={protectedPosting} onToggle={() => toggle(key)}>
+                    <dl className="record-facts">
+                      <div><dt>Prefilled</dt><dd>{formatDate(app.prefilledAt)}</dd></div>
+                      <div><dt>Submitted</dt><dd>{submitted ? formatDate(submitted) : 'No submission recorded'}</dd></div>
+                      {app.archivedAt && <div><dt>Archived</dt><dd>{formatDate(app.archivedAt)}</dd></div>}
+                      {url && <div><dt>Posting</dt><dd><a href={url.href} target="_blank" rel="noreferrer">{url.hostname} <ExternalLink size={13} /></a></dd></div>}
+                      {app.notes && <div><dt>Notes</dt><dd>{app.notes}</dd></div>}
+                    </dl>
+                    <div className="detail-actions">
+                      <label>Status <select value={app.status} aria-label={'Status for ' + title + ' at ' + company}
+                        onChange={e => handleStatusChange(app.id, e.target.value as ApplicationStatus)}>
+                        {ApplicationStatusSchema.options.map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
+                      </select></label>
+                      <button type="button" className="text-action" onClick={() => setNotesModalApp({ app, job, noteText: '' })}>Add note</button>
+                      {Object.keys(app.submittedAnswers || {}).length > 0 && (
+                        <button type="button" className="text-action" onClick={() => setSnapshotModalApp({ app, job })}>View submitted answers</button>
+                      )}
+                    </div>
+                    {protectedPosting && <p className="history-hint">Duplicate applications are blocked for 90 days after submission.</p>}
+                  </HistoryRow>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
+      {(archived || isLinks) && <p className="history-hint">{archived ? 'Submitted records move to the archive after 90 days.' : 'Applied links help Odos recognize jobs you have already submitted.'}</p>}
 
       {/* Manual Add Applied Link Modal */}
       <Dialog open={isAddAuditModalOpen} onOpenChange={setIsAddAuditModalOpen}>
         <DialogContent className="max-w-md">
           <form onSubmit={handleAddManualAudit}>
             <DialogHeader>
-              <DialogTitle>Audit Applied Link</DialogTitle>
+              <DialogTitle>Log an applied link</DialogTitle>
               <DialogDescription>
                 Record a role you already applied to. Odos uses today as the submission date and blocks repeat applications for 90 days.
               </DialogDescription>
@@ -605,6 +415,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
                 <Label htmlFor="audit-url" className="text-xs">Job Posting or Application Link</Label>
                 <Input
                   id="audit-url"
+                  type="url"
                   placeholder="https://jobs.lever.co/stripe/..."
                   value={newAuditUrl}
                   onChange={(e) => setNewAuditUrl(e.target.value)}
@@ -631,7 +442,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
                 Cancel
               </Button>
               <Button type="submit" size="sm">
-                Add to Audit Log
+                Log applied link
               </Button>
             </DialogFooter>
           </form>
@@ -642,7 +453,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
       <Dialog open={Boolean(snapshotModalApp)} onOpenChange={(open) => !open && setSnapshotModalApp(null)}>
         <DialogContent className="max-w-xl max-h-[85vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>{snapshotModalApp?.job?.company || 'Application'} — Submitted Snapshot</DialogTitle>
+            <DialogTitle>{snapshotModalApp?.job?.company || 'Application'} · Submitted answers</DialogTitle>
             <DialogDescription>
               {snapshotModalApp?.job?.title} • Answers saved at submission time for interview prep.
             </DialogDescription>
@@ -673,7 +484,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
       <Dialog open={Boolean(notesModalApp)} onOpenChange={(open) => !open && setNotesModalApp(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Notes: {notesModalApp?.job?.company}</DialogTitle>
+            <DialogTitle>Notes for {notesModalApp?.job?.company}</DialogTitle>
             <DialogDescription>
               Record interview dates, contact details, or notes about this role.
             </DialogDescription>
@@ -706,6 +517,6 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 };

@@ -1,3 +1,4 @@
+import { postingHeadings } from '../../detect/postingHeadings';
 import { hasApplicationConfirmation } from './confirmation';
 import { inventoryWorkdayQuestions } from './workdayQuestions';
 import { MANUAL_NATIVE_INPUT } from './questionInventory';
@@ -47,22 +48,7 @@ export class WorkdayAdapter implements AtsAdapter {
   }
 
   extractJob(doc: Document, url: URL): Partial<Job> {
-    // 1. Company
-    let company = '';
-    const logoEl = doc.querySelector(
-      '[data-automation-id="logo"] img, [data-automation-id="logoLink"] img, .wd-logo img'
-    );
-    if (logoEl instanceof HTMLImageElement && logoEl.alt) {
-      company = logoEl.alt.replace(/ logo$/i, '').trim();
-    }
-
-    if (!company) {
-      const headerTitle = doc.querySelector('[data-automation-id="headerTitle"]');
-      if (headerTitle?.textContent) {
-        company = headerTitle.textContent.trim();
-      }
-    }
-
+    let { title, company } = postingHeadings(doc, this.id);
     if (!company) {
       // Subdomain in myworkdayjobs: <company>.wd1.myworkdayjobs.com
       const subparts = url.hostname.split('.');
@@ -72,14 +58,7 @@ export class WorkdayAdapter implements AtsAdapter {
       }
     }
 
-    // 2. Title
-    let title = '';
-    const titleEl = doc.querySelector(
-      '[data-automation-id="jobTitle"], [data-automation-id="jobPostingHeader"] h2, h1'
-    );
-    if (titleEl?.textContent) {
-      title = titleEl.textContent.trim();
-    } else {
+    if (!title) {
       const rawTitle = doc.title || '';
       title = rawTitle.split(/[-|–—:]/)[0].trim();
     }

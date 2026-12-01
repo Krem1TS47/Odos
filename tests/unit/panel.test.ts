@@ -64,7 +64,7 @@ describe('Review Panel UI (Step 8)', () => {
     // Check inner shadow content via controller reference
     const shadow = (panel as any).shadow as ShadowRoot;
     expect(shadow).not.toBeNull();
-    expect(shadow.querySelector('.odos-title')?.textContent).toBe('Anthropic');
+    expect(shadow.querySelector('.tool-meta')?.textContent).toContain('Research Engineer · Anthropic · Greenhouse');
     expect(shadow.querySelector('.field-list')).not.toBeNull();
     expect(shadow.querySelectorAll('.field-item').length).toBe(2);
 
@@ -86,7 +86,7 @@ describe('Review Panel UI (Step 8)', () => {
 
     const shadow = (panel as any).shadow as ShadowRoot;
     expect(shadow.querySelector('.captcha-alert')).not.toBeNull();
-    expect(shadow.querySelector('.captcha-alert')?.textContent).toContain('hCaptcha CAPTCHA Detected');
+    expect(shadow.querySelector('.captcha-alert')?.textContent).toContain('hCaptcha CAPTCHA');
 
     panel.destroy();
   });
@@ -132,7 +132,7 @@ describe('Review Panel UI (Step 8)', () => {
 
     // Now collapsed
     expect(shadow.querySelector('.odos-panel-collapsed')).not.toBeNull();
-    expect(shadow.querySelector('.odos-body')).toBeNull();
+    expect(shadow.getElementById('panel-content')?.hidden).toBe(true);
 
     // Click again to expand
     const expandBtn = shadow.getElementById('btn-toggle-expand');
@@ -158,7 +158,7 @@ describe('Review Panel UI (Step 8)', () => {
     expect(document.getElementById('odos-review-panel-host')).toBeNull();
   });
 
-  it('filters fields when clicking tabs and focuses field element on click', () => {
+  it('leads with unknown questions and lets the applicant reveal and focus a verified answer', () => {
     const scrollIntoViewMock = vi.fn();
     const focusMock = vi.fn();
     input1.scrollIntoView = scrollIntoViewMock;
@@ -195,24 +195,65 @@ describe('Review Panel UI (Step 8)', () => {
     });
 
     panel.render();
-    let shadow = (panel as any).shadow as ShadowRoot;
+    const shadow = (panel as any).shadow as ShadowRoot;
+    expect(shadow.querySelector('.review-list .field-title')?.textContent).toBe('Why do you want to work here?');
+    expect(shadow.querySelector('.question-kind')?.textContent).toBe('Optional question');
+    expect(shadow.getElementById('review-heading')?.textContent).toBe('1 question needs review');
 
-    // Initially activeTab === 'all'
-    expect(shadow.querySelectorAll('.field-item').length).toBe(2);
-
-    // Switch to filled tab
-    const tabFilled = shadow.getElementById('tab-filled');
-    tabFilled?.click();
-    shadow = (panel as any).shadow as ShadowRoot;
-    expect(shadow.querySelectorAll('.field-item').length).toBe(1);
-    expect(shadow.querySelector('.field-item')?.getAttribute('data-type')).toBe('filled');
-
-    // Click the filled field item to jump/focus
-    const fieldItem = shadow.querySelector('.field-item') as HTMLElement;
-    fieldItem.click();
+    const verified = shadow.querySelector<HTMLDetailsElement>('#verified-answers')!;
+    expect(verified.open).toBe(false);
+    verified.querySelector('summary')!.click();
+    expect(verified.open).toBe(true);
+    verified.querySelector<HTMLButtonElement>('button[data-go]')!.click();
     expect(scrollIntoViewMock).toHaveBeenCalled();
     expect(focusMock).toHaveBeenCalled();
 
     panel.destroy();
   });
+  it('keeps a draft, its selection and the open editor on its question when the employer adds another field', () => {
+    const draft: FormField = { id: 'why', name: 'why', label: 'Why this role?', type: 'textarea', element: input1, required: true };
+    const added: FormField = { id: 'when', name: 'when', label: 'When are you available?', type: 'text', element: input2, required: true };
+    const panel = new ReviewPanelController({
+      job: {}, filledFields: [], emptyFields: [draft], onConfirmSubmitted: vi.fn(), onFillField: vi.fn()
+    });
+    panel.render();
+    const shadow = (panel as any).shadow as ShadowRoot;
+    shadow.querySelector<HTMLElement>('.answer-editor summary')!.click();
+    const answer = shadow.querySelector('textarea')!;
+    answer.value = 'My project answer';
+    answer.focus();
+    answer.setSelectionRange(3, 10);
+
+    const status = { pageNumber: 1, title: '', message: 'Recheck answers', recheck: true };
+    panel.refreshReview([], [added, draft], status);
+    const restored = shadow.querySelector('textarea')!;
+    expect(shadow.querySelector('#review-heading')?.textContent).toBe('2 questions need review');
+    expect(restored.closest('details')?.open).toBe(true);
+    expect(restored.value).toBe('My project answer');
+    expect(shadow.activeElement).toBe(restored);
+    expect([restored.selectionStart, restored.selectionEnd]).toEqual([3, 10]);
+    expect(shadow.querySelector<HTMLInputElement>('.inline-answer input')?.value).toBe('');
+    panel.destroy();
+  });
+
+  it('returns a narrow viewport to the form and reveals the outstanding questions on a blocked submission', () => {
+    const field: FormField = { id: 'why', name: 'why', label: 'Which project?', type: 'text', element: input2, required: true };
+    const originalWidth = window.innerWidth;
+    const panel = new ReviewPanelController({ job: {}, filledFields: [], emptyFields: [field], onConfirmSubmitted: vi.fn() });
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+      panel.render();
+      const shadow = (panel as any).shadow as ShadowRoot;
+      shadow.querySelector<HTMLButtonElement>('button[data-go]')!.click();
+      expect(document.activeElement).toBe(input2);
+      expect(shadow.getElementById('panel-content')?.hidden).toBe(true);
+      panel.refreshReview([], [field], { pageNumber: 1, title: '', message: 'Answer the required question.' }, true);
+      expect(shadow.getElementById('panel-content')?.hidden).toBe(false);
+      expect(shadow.querySelector('.review-list .field-title')?.textContent).toBe('Which project?');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+      panel.destroy();
+    }
+  });
+
 });

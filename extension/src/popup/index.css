@@ -1,50 +1,64 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import '../styles/odos-theme.css';
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 5.9% 10%;
-
-    --radius: 0.5rem;
-  }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  width: 356px;
+  color: var(--odos-ink);
+  background: var(--odos-surface);
+  font: 14px/1.5 var(--odos-sans);
+  -webkit-font-smoothing: antialiased;
 }
-
-@layer base {
-  * {
-    @apply border-border;
-  }
-  body {
-    margin: 0;
-    width: 320px;
-    min-height: 240px;
-    @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "rlig" 1, "calt" 1;
-  }
+button, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button, a { -webkit-tap-highlight-color: transparent; }
+:is(a, button, summary, select, textarea):focus-visible { outline: 3px solid var(--odos-plum); outline-offset: 3px; }
+p, h1 { margin: 0; }
+.popup-header { padding: 12px 20px; border-bottom: 1px solid var(--odos-rule); }
+.wordmark { color: var(--odos-rail); font: 28px/1.2 var(--odos-serif); letter-spacing: -.075em; }
+.popup-body { padding: 19px 20px 12px; }
+.popup-state { display: flex; align-items: center; gap: 7px; color: var(--odos-muted); font-size: 12px; font-weight: 600; }
+.popup-state::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.popup-state[data-tone=success] { color: var(--odos-teal); }
+.popup-state[data-tone=attention] { color: var(--odos-amber); }
+.popup-state[data-tone=attention]::before { border-radius: 1px; transform: rotate(45deg); }
+h1 { font: 31px/1.12 var(--odos-serif); letter-spacing: -.052em; margin: 9px 0 3px; overflow-wrap: anywhere; }
+.popup-subtitle, .popup-note { font-size: 13px; color: var(--odos-muted); overflow-wrap: anywhere; }
+.popup-note:not(:empty) { margin-top: 8px; }
+.popup-primary, .popup-dashboard {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: start;
+  text-decoration: none;
+  font-weight: 650;
 }
+.popup-primary { margin-top: 17px; padding: 10px 13px; border: 0; border-radius: 8px; color: white; background: var(--odos-plum); min-height: 40px; }
+.popup-primary:hover:not(:disabled) { background: #513056; }
+.popup-primary:disabled { background: #e9e3e9; color: var(--odos-muted); cursor: default; }
+.popup-primary svg, .popup-dashboard svg { flex: none; width: 17px; height: 17px; }
+.popup-dashboard { padding: 11px 20px; background: var(--odos-paper); color: var(--odos-plum); font-size: 13px; border-top: 1px solid var(--odos-rule); }
+.popup-dashboard:hover { background: #f2edf3; }
+.popup-dashboard:focus-visible { outline-offset: -4px; }
+.profile-copy { margin-top: 5px; }
+.copy-toggle, .copy-row, .copy-link { border: 0; background: transparent; }
+.copy-toggle, .copy-row { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 10px; }
+.copy-toggle { padding: 9px 2px; font-size: 13px; }
+.copy-toggle svg { width: 15px; height: 15px; }
+.copy-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+#copy-profile-fields { border-top: 1px solid var(--odos-rule); padding: 5px 0 2px; font-size: 12px; color: var(--odos-muted); }
+.copy-row { padding: 8px 2px; text-align: start; color: var(--odos-ink); }
+.copy-row strong, .copy-row small { display: block; overflow-wrap: anywhere; }
+.copy-row strong { font-size: 12px; font-weight: 600; }
+.copy-row small { font-size: 12px; color: var(--odos-muted); }
+.copy-row:hover strong, .copy-link:hover { text-decoration: underline; }
+.copy-word, .copy-link { font-size: 12px; color: var(--odos-plum); font-weight: 650; }
+.copy-link { padding: 5px 0; }
+.copy-more { padding: 4px 0; }
+.copy-more summary { padding: 4px 0; cursor: pointer; color: var(--odos-plum); }
+.copy-more label { display: block; margin-top: 9px; }
+.profile-copy :is(select, textarea) { display: block; width: 100%; margin: 4px 0 6px; border: 1px solid #b4aab4; border-radius: 5px; background: var(--odos-surface); color: var(--odos-ink); padding: 6px 8px; }
+.profile-copy textarea { resize: vertical; }
+.copy-message:not(:empty) { margin-top: 4px; }

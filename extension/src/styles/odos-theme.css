@@ -1,0 +1,14 @@
+/* The same palette also applies inside the review panel's isolated shadow root. */
+:root, :host {
+  --odos-paper: #f8f6f3;
+  --odos-surface: #fff;
+  --odos-ink: #231f26;
+  --odos-muted: #615962;
+  --odos-plum: #653a6a;
+  --odos-rail: #302337;
+  --odos-teal: #176452;
+  --odos-amber: #80500e;
+  --odos-rule: #ded8dc;
+  --odos-serif: Georgia, "Times New Roman", serif;
+  --odos-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}

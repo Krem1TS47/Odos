@@ -15,9 +15,11 @@ import { Input } from '../../components/ui/input';
 
 interface Props {
   onDataReset: () => void;
+  onImport: () => void;
+  onReload: () => void;
 }
 
-export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
+export const SettingsView: React.FC<Props> = ({ onDataReset, onImport, onReload }) => {
   const [settings, setSettings] = useState<OdosSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
@@ -125,11 +127,11 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
         </CardContent>
       </Card>
 
-      {/* Repo YAML Configuration */}
+      {/* Configuration files */}
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
-            <FileCode className="h-4 w-4 text-foreground" /> Repo YAML Configuration
+            <FileCode className="h-4 w-4 text-foreground" /> Configuration files
           </CardTitle>
           <CardDescription className="text-xs">
             You can edit your profile, education, experience, and stored answers directly in <code className="font-mono text-foreground font-medium">config/profile.yaml</code> and <code className="font-mono text-foreground font-medium">config/answers.yaml</code> in your code editor.
@@ -138,6 +140,8 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-2.5">
+            <Button size="sm" onClick={onImport}>Import YAML</Button>
+            <Button size="sm" variant="outline" onClick={onReload}>Reload from YAML</Button>
             <Button
               type="button"
               variant="outline"
@@ -184,11 +188,11 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
         </CardContent>
       </Card>
 
-      {/* Danger Zone: Wipe Data */}
+      {/* Delete local data: Wipe Data */}
       <Card className="border-destructive/30 bg-destructive/5">
         <CardHeader>
           <CardTitle className="text-sm font-semibold flex items-center gap-2 text-destructive">
-            <AlertTriangle className="h-4 w-4" /> Danger Zone
+            <AlertTriangle className="h-4 w-4" /> Delete local data
           </CardTitle>
           <CardDescription className="text-xs text-destructive/80">
             Wiping your data will permanently purge all IndexedDB tables (profile, resumes, stored answers, jobs, and application history). This action cannot be undone.

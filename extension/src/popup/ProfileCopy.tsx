@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '../components/ui/button';
+import { ChevronDown } from 'lucide-react';
 import type { Profile } from '../core/models';
 import { repository } from '../core/storage/repository';
 
@@ -48,38 +48,59 @@ export function ProfileCopy({ editProfile }: { editProfile: () => void }) {
   }, [open]);
   const [group, index] = selection.split('.').map(Number);
   const chosen = groups?.[group]?.fields[index];
-  async function copy() {
-    if (!chosen) return;
+  const quickFields = groups?.find(group => group.label === 'Contact')?.fields
+    .filter(([label]) => label === 'Full name' || label === 'Email') ?? [];
+
+  async function copy(field: [string, string] | undefined, valueElement: HTMLElement | null) {
+    if (!field) return;
     try {
-      await navigator.clipboard.writeText(chosen[1]);
-      setStatus(`Copied ${chosen[0]}.`);
+      await navigator.clipboard.writeText(field[1]);
+      setStatus(`Copied ${field[0]}.`);
     } catch {
-      valueBox.current?.focus();
-      valueBox.current?.select();
+      if (!valueElement?.isConnected) return;
+      valueElement.focus();
+      if (valueElement instanceof HTMLTextAreaElement) {
+        valueElement.select();
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(valueElement);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
       setStatus('Use your keyboard’s copy shortcut to copy the selected text.');
     }
   }
-  return <div className="space-y-2">
-    <Button variant="outline" className="w-full h-8 text-xs" aria-expanded={open} aria-controls="copy-profile-fields"
-      onClick={() => { setSelection('0.0'); setStatus(''); setOpen(!open); }}>Copy from profile</Button>
-    {open && <div id="copy-profile-fields" className="space-y-2 rounded-md border border-border p-2 text-xs">
-      {loadFailed || groups?.length === 0 ? <>
+
+  const hasMore = groups && groups.some(group => group.fields.some(field => !quickFields.includes(field)));
+  return <section className="profile-copy">
+    <button type="button" className="copy-toggle" aria-expanded={open} aria-controls="copy-profile-fields"
+      onClick={() => { setSelection('0.0'); setStatus(''); setOpen(!open); }}>
+      Copy from profile <ChevronDown aria-hidden="true" />
+    </button>
+    <div id="copy-profile-fields" hidden={!open}>
+      {open && (loadFailed || groups?.length === 0 ? <>
         <p>{loadFailed ? 'Could not load your profile.' : 'Add a profile detail to copy it here.'}</p>
-        <Button size="sm" variant="link" onClick={editProfile}>Open profile</Button>
+        <button type="button" className="copy-link" onClick={editProfile}>Open profile</button>
       </> : !groups ? <p role="status">Loading profile…</p> : <>
-        <label className="block">Profile detail
-          <select className="mt-1 w-full rounded border border-input bg-background p-1.5" value={selection}
-            onChange={event => { setSelection(event.target.value); setStatus(''); }}>
-            {groups.map((item, g) => <optgroup key={item.label} label={item.label}>
-              {item.fields.map(([label], i) => <option key={label} value={`${g}.${i}`}>{label}</option>)}
-            </optgroup>)}
-          </select>
-        </label>
-        <textarea ref={valueBox} readOnly aria-label="Value to copy" value={chosen?.[1] || ''} rows={2}
-          className="w-full select-text rounded border border-input bg-background p-1.5" />
-        <Button type="button" size="sm" onClick={copy} disabled={!chosen}>Copy value</Button>
-        <p role="status" className="text-muted-foreground">{status}</p>
-      </>}
-    </div>}
-  </div>;
+        {quickFields.map(([label, value]) =>
+          <button key={label} type="button" className="copy-row" aria-label={`Copy ${label}`} onClick={event => copy([label, value], event.currentTarget.querySelector('small'))}>
+            <span><strong>{label}</strong><small>{value}</small></span><span className="copy-word">Copy</span>
+          </button>)}
+        {hasMore && <details className="copy-more" open={quickFields.length === 0 || undefined}>
+          <summary>Browse all profile details</summary>
+          <label>Profile detail
+            <select value={selection} onChange={event => { setSelection(event.target.value); setStatus(''); }}>
+              {groups.map((item, g) => <optgroup key={item.label} label={item.label}>
+                {item.fields.map(([label], i) => <option key={label} value={`${g}.${i}`}>{label}</option>)}
+              </optgroup>)}
+            </select>
+          </label>
+          <textarea ref={valueBox} readOnly aria-label="Value to copy" value={chosen?.[1] || ''} rows={2} />
+          <button type="button" className="copy-link" onClick={() => copy(chosen, valueBox.current)} disabled={!chosen}>Copy value</button>
+        </details>}
+        <p role="status" className="copy-message">{status}</p>
+      </>)}
+    </div>
+  </section>;
 }
