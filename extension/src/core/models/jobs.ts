@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ApplicationAudit } from './audit';
 
 export const JobSchema = z.object({
   id: z.string().default(() => crypto.randomUUID()),
@@ -6,6 +7,7 @@ export const JobSchema = z.object({
   title: z.string().min(1),
   location: z.string().optional(),
   url: z.string(),
+  canonicalUrl: z.string().optional(),
   descriptionText: z.string().optional(),
   firstSeenAt: z.string().default(() => new Date().toISOString()),
   dedupeKey: z.string()
@@ -35,6 +37,7 @@ export const ApplicationSchema = z.object({
   resumeId: z.string().optional(),
   prefilledAt: z.string().default(() => new Date().toISOString()),
   submittedAt: z.string().optional(),
+  archivedAt: z.string().optional(),
   submittedAnswers: z.record(z.string()).optional().default({}),
   notes: z.string().optional().default(''),
   events: z.array(ApplicationEventSchema).default([])
@@ -44,3 +47,17 @@ export type Job = z.infer<typeof JobSchema>;
 export type ApplicationStatus = z.infer<typeof ApplicationStatusSchema>;
 export type ApplicationEvent = z.infer<typeof ApplicationEventSchema>;
 export type Application = z.infer<typeof ApplicationSchema>;
+
+export type PreparedApplication =
+  | { alreadyApplied: false; isDuplicate: boolean; job: Job; application: Application }
+  | { alreadyApplied: true; isDuplicate: true; job?: Job; application?: Application; priorAudit?: ApplicationAudit };
+
+/** Older trackers sometimes kept the submission time only in their history. */
+export function submissionDate(app: Application, auditDate?: string): string | undefined {
+  if (Number.isFinite(Date.parse(app.submittedAt || ''))) return app.submittedAt;
+  const event = [...(app.events || [])].reverse().find(e =>
+    e.type === 'status_change' && e.data?.to === 'submitted' && Number.isFinite(Date.parse(e.at))
+  );
+  if (event) return event.at;
+  return Number.isFinite(Date.parse(auditDate || '')) ? auditDate : app.prefilledAt;
+}

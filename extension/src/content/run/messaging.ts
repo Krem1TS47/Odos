@@ -3,7 +3,7 @@
  * Keeps chrome.runtime calls (and their failure modes) out of the run logic.
  */
 
-import { Application, Job, Profile, StoredAnswer, ResumeMetadata, ApplicationAudit } from '../../core/models';
+import { Application, Job, Profile, StoredAnswer, ResumeMetadata, ApplicationAudit, PreparedApplication } from '../../core/models';
 import { SemanticDecision, SemanticRequest } from '../../core/semantic/types';
 import { OdosSettings, DEFAULT_SETTINGS } from '../../core/settings';
 
@@ -58,10 +58,16 @@ export async function getResumeFile(resumeId: string): Promise<ResumeFile | null
   return null;
 }
 
-export async function logPrefilledApplication(payload: { company?: string; title?: string; url: string; descriptionText?: string; resumeId?: string }): Promise<{ job: Job; application: Application; isDuplicate: boolean; alreadyApplied?: boolean; priorAudit?: ApplicationAudit }> {
-  const resp = await send<{ job: Job; application: Application; isDuplicate: boolean; alreadyApplied?: boolean; priorAudit?: ApplicationAudit }>({ type: 'LOG_PREFILLED_APPLICATION', payload });
+export async function logPrefilledApplication(payload: { company?: string; title?: string; url: string; descriptionText?: string; resumeId?: string }): Promise<PreparedApplication> {
+  const resp = await send<PreparedApplication>({ type: 'LOG_PREFILLED_APPLICATION', payload });
   if (!resp.success || !resp.data) throw new Error(resp.error || 'Failed to log application in local database.');
   return resp.data;
+}
+
+export async function getSubmissionMarker(url: string, role?: Pick<Job, 'company' | 'title'>): Promise<string | null> {
+  const result = await send<{ submittedAt: string | null }>({ type: 'GET_SUBMISSION_MARKER', url, company: role?.company, title: role?.title });
+  if (!result.success) throw new Error(result.error || 'Could not check submission history.');
+  return result.data?.submittedAt ?? null;
 }
 
 export async function checkDuplicateApplication(payload: { url: string; company?: string; title?: string }): Promise<{ isDuplicate: boolean; audit?: ApplicationAudit; application?: Application; job?: Job }> {
@@ -89,8 +95,8 @@ export async function getApplicationRecord(applicationId: string, jobId: string)
   return resp.success && resp.data ? resp.data : null;
 }
 
-export function logSubmission(payload: { applicationId: string; submittedAnswers: Record<string, string>; resumeId?: string }): void {
-  void send({ type: 'LOG_SUBMISSION', payload });
+export async function logSubmission(payload: { applicationId: string; submittedAnswers: Record<string, string>; resumeId?: string }): Promise<boolean> {
+  return (await send({ type: 'LOG_SUBMISSION', payload })).success;
 }
 
 export async function saveAnswer(input: { question: string; answer: string; answerId?: string; autoFill?: boolean }): Promise<boolean> {

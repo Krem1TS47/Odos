@@ -1,5 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { Job, Application, Profile, StoredAnswer, ApplicationAudit } from '../models';
+import { submissionDate } from '../models/jobs';
+import { canonicalizeJobUrl, generateDedupeKey } from '../dedupe';
 
 export interface ResumeBlobRecord {
   id: string; // matches ResumeMetadata.id
@@ -33,6 +35,24 @@ export class OdosDatabase extends Dexie {
     });
     this.version(2).stores({
       applicationAudits: 'id, url, canonicalUrl, company, title, appliedAt, applicationId, jobId'
+    });
+    this.version(3).stores({
+      jobs: 'id, dedupeKey, canonicalUrl, company, title, firstSeenAt'
+    }).upgrade(async tx => {
+      await tx.table<Job>('jobs').toCollection().modify(job => {
+        job.canonicalUrl = canonicalizeJobUrl(job.url);
+        job.dedupeKey = generateDedupeKey(job.company, job.title, job.url);
+      });
+      await tx.table<ApplicationAudit>('applicationAudits').toCollection().modify(audit => {
+        audit.canonicalUrl = canonicalizeJobUrl(audit.url);
+      });
+      const applications = tx.table<Application>('applications');
+      const legacy = await applications.where('status').equals('submitted')
+        .filter(app => !Number.isFinite(Date.parse(app.submittedAt || ''))).toArray();
+      for (const app of legacy) {
+        const audit = await tx.table<ApplicationAudit>('applicationAudits').where('applicationId').equals(app.id).first();
+        await applications.update(app.id, { submittedAt: submissionDate(app, audit?.appliedAt) });
+      }
     });
   }
 }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Profile, StoredAnswer, Job, Application, DEFAULT_PROFILE } from '../core/models';
 import { repository, compareWithBundled } from '../core/storage/repository';
+import { SUBMISSION_REVISION_KEY } from '../core/submissionRetention';
 import { ProfileEditor } from './components/ProfileEditor';
 import { AnswersEditor } from './components/AnswersEditor';
 import { ApplicationsView } from './components/ApplicationsView';
@@ -138,6 +139,20 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const refreshApplications = async () => {
+      const [currentJobs, currentApps] = await Promise.all([repository.listJobs(), repository.listApplications()]);
+      setJobs(currentJobs);
+      setApplications(currentApps);
+    };
+    const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === 'local' && SUBMISSION_REVISION_KEY in changes) void refreshApplications();
+    };
+    window.addEventListener('focus', refreshApplications);
+    globalThis.chrome?.storage?.onChanged?.addListener(onChanged);
+    return () => {
+      window.removeEventListener('focus', refreshApplications);
+      globalThis.chrome?.storage?.onChanged?.removeListener(onChanged);
+    };
   }, []);
 
   return (
@@ -236,7 +251,7 @@ export const App: React.FC = () => {
                 <span>Applications</span>
               </div>
               <Badge variant={activeTab === 'applications' ? 'secondary' : 'outline'} className="text-[10px] font-mono h-4 px-1.5">
-                {applications.length}
+                {applications.filter(app => !app.archivedAt).length}
               </Badge>
             </button>
 

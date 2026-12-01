@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Application, ApplicationStatus, Job, ApplicationAudit } from '../../core/models';
 import { repository } from '../../core/storage/repository';
+import { SUBMISSION_RETENTION_MS } from '../../core/submissionRetention';
 import { Briefcase, Eye, MessageSquare, ExternalLink, Search, ArrowUpDown, ShieldCheck, Plus, Trash2, Link2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -34,6 +35,7 @@ const ALL_STATUSES: ApplicationStatus[] = [
 
 export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate }) => {
   const [activeSubView, setActiveSubView] = useState<'applications' | 'audit_log'>('applications');
+  const [showArchived, setShowArchived] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'company'>('date_desc');
@@ -62,10 +64,28 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
     loadAudits();
   }, [applications]);
 
+  useEffect(() => {
+    const submissionDates = [
+      ...applications.filter(app => app.status === 'submitted' && !app.archivedAt).map(app => app.submittedAt || app.prefilledAt),
+      ...audits.filter(audit => !audit.archivedAt).map(audit => audit.appliedAt)
+    ];
+    const nextExpiry = submissionDates.reduce((next, date) => {
+      const expiry = Date.parse(date) + SUBMISSION_RETENTION_MS;
+      return Number.isFinite(expiry) ? Math.min(next, expiry) : next;
+    }, Infinity);
+    if (!Number.isFinite(nextExpiry)) return;
+    // Browsers cap a single timeout at just under 25 days.
+    const delay = Math.min(Math.max(0, nextExpiry - Date.now()), 2_147_483_647);
+    const timer = window.setTimeout(onUpdate, delay);
+    return () => window.clearTimeout(timer);
+  }, [applications, audits, onUpdate]);
+
   const jobsMap = new Map(jobs.map((j) => [j.id, j]));
+  const visibleApps = applications.filter(app => Boolean(app.archivedAt) === showArchived);
+  const visibleAudits = audits.filter(audit => Boolean(audit.archivedAt) === showArchived);
 
   // Applications Filtering
-  const filteredApps = applications.filter((app) => {
+  const filteredApps = visibleApps.filter((app) => {
     if (filterStatus !== 'all' && app.status !== filterStatus) {
       return false;
     }
@@ -98,7 +118,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
   });
 
   // Audit Log Filtering
-  const filteredAudits = audits.filter((audit) => {
+  const filteredAudits = visibleAudits.filter((audit) => {
     if (!auditSearchQuery.trim()) return true;
     const q = auditSearchQuery.toLowerCase();
     return (
@@ -157,7 +177,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
   };
 
   const handleDeleteAudit = async (auditId: string) => {
-    if (!confirm('Remove this link from the applied audit log? Duplicate protection will no longer block applications to this link.')) {
+    if (!confirm('Remove this link from the applied links log?')) {
       return;
     }
     try {
@@ -171,8 +191,8 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
   return (
     <div className="space-y-5">
       {/* Sub-view Switcher */}
-      <div className="flex items-center justify-between border-b border-border pb-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
+        <div className="flex items-center gap-2 mr-auto">
           <Button
             type="button"
             variant={activeSubView === 'applications' ? 'default' : 'outline'}
@@ -183,7 +203,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
             <Briefcase className="h-3.5 w-3.5" />
             Applications
             <Badge variant={activeSubView === 'applications' ? 'secondary' : 'outline'} className="ml-1 text-[10px] py-0 px-1 font-mono">
-              {applications.length}
+              {visibleApps.length}
             </Badge>
           </Button>
 
@@ -197,12 +217,22 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
             Applied Links Audit Log
             <Badge variant={activeSubView === 'audit_log' ? 'secondary' : 'outline'} className="ml-1 text-[10px] py-0 px-1 font-mono">
-              {audits.length}
+              {visibleAudits.length}
             </Badge>
           </Button>
         </div>
 
-        {activeSubView === 'audit_log' && (
+        <select
+          aria-label="Application history"
+          value={showArchived ? 'archived' : 'active'}
+          onChange={event => setShowArchived(event.target.value === 'archived')}
+          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+        >
+          <option value="active">Active</option>
+          <option value="archived">Archive</option>
+        </select>
+
+        {activeSubView === 'audit_log' && !showArchived && (
           <Button
             size="sm"
             variant="outline"
@@ -220,10 +250,10 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
         <div className="space-y-4">
           <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground flex items-center justify-between gap-4">
             <div>
-              <strong className="text-foreground">Application Audit & Duplicate Protection:</strong> Every role you submit via Odos is logged below with its posting link. Odos checks this log before filling to protect you from applying to roles you have already applied to.
+              Odos blocks repeat applications for 90 days after submission. You can also record a role you applied to outside Odos.
             </div>
             <div className="text-[11px] font-mono shrink-0">
-              {audits.length} link{audits.length === 1 ? '' : 's'} tracked
+              {visibleAudits.length} link{visibleAudits.length === 1 ? '' : 's'}
             </div>
           </div>
 
@@ -245,13 +275,13 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
               <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-foreground mb-3">
                 <ShieldCheck className="h-5 w-5 text-emerald-600" />
               </div>
-              <h3 className="text-sm font-semibold text-foreground">No applied links audited yet</h3>
+              <h3 className="text-sm font-semibold text-foreground">{showArchived ? 'No archived links found' : 'No applied links found'}</h3>
               <p className="mt-1 text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
                 {auditSearchQuery
                   ? 'No applied links match your search.'
-                  : 'Starting now, submitted applications will be automatically audited here to prevent duplicate applications. You can also manually add links you have applied to.'}
+                  : showArchived ? 'Applied links move here 90 days after their submission date.' : 'Add a link to a role you already applied to, or submit an application with Odos.'}
               </p>
-              {!auditSearchQuery && (
+              {!auditSearchQuery && !showArchived && (
                 <div className="mt-4">
                   <Button size="sm" variant="outline" onClick={() => setIsAddAuditModalOpen(true)} className="text-xs gap-1.5">
                     <Plus className="h-3.5 w-3.5" /> Add Applied Link Manually
@@ -338,7 +368,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
                               variant="ghost"
                               size="icon"
                               onClick={() => handleDeleteAudit(item.id)}
-                              title="Delete from Audit Log (Remove duplicate protection)"
+                              title="Remove from applied links log"
                               className="h-7 w-7 text-muted-foreground hover:text-rose-600"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -409,7 +439,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
               <p className="mt-1 text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
                 {searchQuery || filterStatus !== 'all'
                   ? 'No applications match your active search or filters.'
-                  : 'Open any job application page and click Prefill in the Odos extension. Your applications and submitted answer snapshots will be logged here.'}
+                  : showArchived ? 'Submitted applications move here after 90 days.' : 'Open a job application and click Prefill in the Odos extension to track it here.'}
               </p>
             </div>
           ) : (
@@ -427,15 +457,15 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
                 <tbody className="divide-y divide-border/60">
                   {filteredApps.map((app) => {
                     const job = jobsMap.get(app.jobId);
-                    const isSubmitted = app.status === 'submitted';
+                    const isProtected = app.status === 'submitted' && !app.archivedAt;
 
                     return (
                       <tr key={app.id} className="hover:bg-muted/30 transition-colors">
                         <td className="px-5 py-3">
                           <div className="flex items-center gap-2">
                             <span className="font-medium text-foreground">{job?.company || 'Unknown Company'}</span>
-                            {isSubmitted && (
-                              <span title="Audited & Protected against duplicate applications" className="text-emerald-600 text-[11px] flex items-center gap-0.5">
+                            {isProtected && (
+                              <span role="img" aria-label="Duplicate applications blocked" title="Duplicate applications blocked" className="text-emerald-600 text-[11px] flex items-center gap-0.5">
                                 <ShieldCheck className="h-3 w-3" />
                               </span>
                             )}
@@ -542,7 +572,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, jobs, onUpdate
             <DialogHeader>
               <DialogTitle>Audit Applied Link</DialogTitle>
               <DialogDescription>
-                Record a job link you already applied to. Odos will audit it and protect you from applying to it again.
+                Record a role you already applied to. Odos uses today as the submission date and blocks repeat applications for 90 days.
               </DialogDescription>
             </DialogHeader>
 

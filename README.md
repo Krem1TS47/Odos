@@ -132,6 +132,8 @@ The review panel's subtitle also shows `build <id>`. If it shows a different id 
    - **Needs Review**: Odos left it blank, often with "closest: …" as a hint. Answer inline with **Fill** or **Fill & remember**.
 5. Review the whole form and submit it yourself. Then click **Mark Submitted** (Odos also detects most confirmation pages on its own).
 
+When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
+
 ### Multi-page applications
 
 On step-by-step applications (Workday, and wizards on other sites), Odos fills a page, clicks **Next** / **Save and Continue**, and fills the next one, under one application record. The panel shows the page number and step name. Odos stops, and tells you why, when:

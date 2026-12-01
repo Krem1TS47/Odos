@@ -5,6 +5,7 @@
 
 import { detectAts } from '../detect';
 import { BUILD_ID } from '../core/buildInfo';
+import { installSubmittedJobGuard } from './submittedJobGuard';
 import { ApplicationRun } from './run/applicationRun';
 import { looksLikeApplicationForm, sameWorkdayApplication } from './run/frameGate';
 import { waitForCondition } from '../core/dom';
@@ -12,11 +13,11 @@ import { RunContinuation } from './run/messaging';
 
 let activeRun: ApplicationRun | null = null;
 
-async function runOdos(continuation?: RunContinuation, overrideProtection?: boolean): Promise<string> {
+async function runOdos(continuation?: RunContinuation): Promise<string> {
   if (activeRun?.isRunning) return 'Odos is already working on this page.';
   activeRun?.cancel();
   activeRun = new ApplicationRun();
-  return activeRun.start(continuation, overrideProtection);
+  return activeRun.start(continuation);
 }
 
 function registerMessageListener(): void {
@@ -32,7 +33,7 @@ function registerMessageListener(): void {
         if (!ready && !await waitForCondition(() => looksLikeApplicationForm(document), 12000, 150)) {
           throw new Error('The next Workday step has not loaded. Run Odos once the form appears.');
         }
-        return runOdos(continuation, message.overrideProtection);
+        return runOdos(continuation);
       })()
         .then((status) => sendResponse({ success: true, status }))
         .catch((err) => sendResponse({ success: false, error: err?.message || String(err) }));
@@ -56,5 +57,6 @@ const w = window as unknown as { __odosContentLoaded?: boolean };
 if (!w.__odosContentLoaded) {
   w.__odosContentLoaded = true;
   console.log(`[Odos] Content script active (build ${BUILD_ID}) on:`, window.location.href);
+  installSubmittedJobGuard(undefined, () => activeRun?.blockSubmitted());
   registerMessageListener();
 }

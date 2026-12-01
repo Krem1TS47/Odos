@@ -215,6 +215,6 @@ export function describeStop(reason: StopReason, detail: { required?: number; er
     case 'cancelled':
       return 'Stopped.';
     case 'already_applied':
-      return 'Duplicate application protected. You have already applied to this role.';
+      return 'You already submitted an application for this job.';
   }
 }

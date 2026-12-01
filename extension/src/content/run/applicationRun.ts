@@ -33,6 +33,7 @@ import {
   armContinuation,
   disarmContinuation,
   getApplicationRecord,
+  getSubmissionMarker,
   getPageData,
   getResumeFile,
   logPrefilledApplication,
@@ -112,9 +113,7 @@ export class ApplicationRun {
   private job!: Partial<Job>;
   private application!: Application;
   private isDuplicate = false;
-  private alreadyApplied = false;
-  private priorAudit?: any;
-  private protectionOverridden = false;
+  private stopConfirmation?: () => void;
   private resumeFile: ResumeFile | null = null;
   private pages: PageRecord[] = [];
   private panel: ReviewPanelController | null = null;
@@ -122,6 +121,7 @@ export class ApplicationRun {
   private submittedSoFar: Record<string, string> = {};
   private pageOffset = 0;
   private cancelled = false;
+  private recordingSubmission = false;
   private submissionRecorded = false;
   private running = false;
   private lastStop: Decision | null = null;
@@ -140,7 +140,7 @@ export class ApplicationRun {
   }
 
   /** Starts a run (or resumes one carried across a page load). Returns a status line. */
-  async start(continuation?: RunContinuation, overrideProtection = false): Promise<string> {
+  async start(continuation?: RunContinuation): Promise<string> {
     const url = new URL(window.location.href);
     const adapter = findMatchingAdapter(url, document);
     if (!adapter) throw new Error('No supported ATS form detected on this page.');
@@ -148,7 +148,8 @@ export class ApplicationRun {
     this.data = await getPageData();
 
     const record = continuation ? await getApplicationRecord(continuation.applicationId, continuation.jobId) : null;
-    if (record && continuation) {
+    if (record && continuation && !record.application.archivedAt) {
+      if (record.application.status === 'submitted' || await getSubmissionMarker(record.job.url, record.job)) return this.blockSubmitted();
       this.job = record.job;
       this.application = record.application;
       this.isDuplicate = true;
@@ -164,97 +165,49 @@ export class ApplicationRun {
         descriptionText: jobPartial.descriptionText,
         resumeId
       });
+      if (logged.alreadyApplied) return this.blockSubmitted();
       this.job = logged.job;
       this.application = logged.application;
       this.isDuplicate = logged.isDuplicate;
-      this.alreadyApplied = Boolean(logged.alreadyApplied || logged.application?.status === 'submitted');
-      this.priorAudit = logged.priorAudit;
     }
 
     if (this.data.defaultResume?.id) this.resumeFile = await getResumeFile(this.data.defaultResume.id);
-
+    if (this.cancelled) return this.stoppedMessage();
     this.observeConfirmation();
 
-    // Duplicate Application Protection: prevent autofilling if already applied to this role
-    if (this.alreadyApplied && !overrideProtection && !this.protectionOverridden) {
-      return this.handleDuplicateProtection();
+    return this.loop({ fillFirst: true });
+  }
+
+  blockSubmitted(): string {
+    if (this.lastStop?.reason === 'already_applied') return this.lastStop.message;
+    this.cancel();
+    if (!this.submissionRecorded && !this.recordingSubmission) {
+      this.panel?.destroy();
+      this.panel = null;
     }
-
-    return this.loop({ fillFirst: true });
-  }
-
-  /**
-   * Prevents autofill on already applied roles and displays the protection review panel.
-   */
-  private async handleDuplicateProtection(): Promise<string> {
-    await waitForSettle(document);
-    const discovered = this.adapter.discoverFields(document);
-    const detection = detectAts(window.location.href, document);
-    const captcha = this.adapter.detectCaptcha ? this.adapter.detectCaptcha(document) : detectPageCaptcha(document);
-
-    const emptyFill: PageFillResult = {
-      fields: discovered,
-      filledFields: [],
-      emptyFields: discovered,
-      snapshots: new Map(),
-      verifiedCount: 0, unverifiedCount: 0, fieldValuesSnapshot: {}
-    };
-    this.pages = [{ index: 0, title: this.adapter.navigation.pageTitle(document), fill: emptyFill }];
-
-    this.panel?.destroy();
-    this.panel = new ReviewPanelController({
-      job: this.job,
-      application: this.application,
-      detection,
-      atsName: this.adapter.name,
-      filledFields: [],
-      emptyFields: discovered,
-      captcha,
-      isDuplicate: this.isDuplicate,
-      alreadyApplied: true,
-      priorAudit: this.priorAudit,
-      onOverrideProtection: () => void this.resumeWithOverride(),
-      onConfirmSubmitted: () => this.markSubmitted(false),
-      onUndoPrefill: () => this.undoCurrentPage(),
-      onFillField: (field, value, remember) => this.fillFromPanel(field, value, remember),
-      getManualEdits: () => collectManualEdits(this.allFields, this.allSnapshots()),
-      onSaveAnswers: async (edits: ManualEdit[]) => {
-        for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value });
-      },
-      onClose: () => this.cancel(),
-      getDiagnostics: () => diagnosticsToText(buildDiagnostics({ fields: this.allFields, adapterId: this.adapter.id, url: window.location.href, version: extensionVersion() })),
-      buildId: BUILD_ID
-    });
-    this.panel.render();
-
-    this.lastStop = {
-      action: 'stop',
-      reason: 'already_applied',
-      message: describeStop('already_applied')
-    };
-
-    return 'Duplicate application protected. You already applied to this role.';
-  }
-
-  async resumeWithOverride(): Promise<string> {
-    this.protectionOverridden = true;
-    this.alreadyApplied = false;
-    this.cancelled = false;
-    return this.loop({ fillFirst: true });
+    const message = describeStop('already_applied');
+    this.lastStop = { action: 'stop', reason: 'already_applied', message };
+    return message;
   }
 
   /** Panel "Continue": the user fixed the current page; re-check it and move on. */
   async resume(): Promise<string> {
+    if (this.submissionRecorded || this.lastStop?.reason === 'already_applied') return this.blockSubmitted();
     if (this.running) return 'Already running.';
     this.cancelled = false;
     return this.loop({ fillFirst: false });
   }
 
-  cancel(): void {
+  cancel(keepReceiptListener = false): void {
     this.cancelled = true;
+    if (!keepReceiptListener) this.stopConfirmation?.();
     this.stopManualNext?.();
     this.stopLearning?.();
     disarmContinuation();
+  }
+
+  private stoppedMessage(): string {
+    return describeStop(this.lastStop?.reason === 'already_applied' ? 'already_applied' : 'cancelled');
   }
 
   private async loop(opts: { fillFirst: boolean }): Promise<string> {
@@ -263,7 +216,7 @@ export class ApplicationRun {
       let fill = opts.fillFirst;
       const pageLimit = (opts.fillFirst ? 0 : this.pages.length) + this.data.settings.maxPagesPerRun;
       for (;;) {
-        if (this.cancelled) return this.stop({ action: 'stop', reason: 'cancelled', message: describeStop('cancelled') });
+        if (this.cancelled) return this.stoppedMessage();
 
         let reviewed: Set<HTMLElement> | undefined;
         if (fill || !this.currentPage) await this.fillPage();
@@ -273,6 +226,7 @@ export class ApplicationRun {
           await refreshCurrentPage(page.fill, this.fillInput());
         }
         fill = true;
+        if (this.cancelled) return this.stoppedMessage();
 
         const page = this.currentPage!;
         const pageLimitReached = this.pages.length >= pageLimit;
@@ -280,10 +234,12 @@ export class ApplicationRun {
 
         if (decision.action === 'stop') {
           if (decision.reason === 'manual_next' && this.adapter.id !== 'workday') await armContinuation(this.continuationFor(page));
+          if (this.cancelled) { disarmContinuation(); return this.stoppedMessage(); }
           return this.stop(decision);
         }
 
         const advanced = await this.advance(page, decision.next!);
+        if (this.cancelled) return this.stoppedMessage();
         if (!advanced) {
           const errors = this.adapter.navigation.validationErrors(document);
           return this.stop(
@@ -383,9 +339,6 @@ export class ApplicationRun {
       emptyFields: page.fill.emptyFields,
       captcha,
       isDuplicate: this.isDuplicate,
-      alreadyApplied: this.alreadyApplied,
-      priorAudit: this.priorAudit,
-      onOverrideProtection: this.alreadyApplied ? () => void this.resumeWithOverride() : undefined,
       pageStatus: this.adapter.navigation.multiPage ? status : undefined,
       onContinue: status.canContinue ? () => void this.resume() : undefined,
       onConfirmSubmitted: () => this.markSubmitted(false),
@@ -395,7 +348,7 @@ export class ApplicationRun {
       onSaveAnswers: async (edits: ManualEdit[]) => {
         for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value });
       },
-      onClose: () => this.cancel(),
+      onClose: () => { this.cancel(true); this.panel = null; },
       getDiagnostics: () => diagnosticsToText(buildDiagnostics({ fields: this.allFields, adapterId: this.adapter.id, url: window.location.href, version: extensionVersion() })),
       buildId: BUILD_ID
     });
@@ -475,35 +428,51 @@ export class ApplicationRun {
     this.panel = null;
   }
 
-  markSubmitted(auto: boolean): void {
-    if (this.submissionRecorded || !this.application) return;
-    this.submissionRecorded = true;
-    logSubmission({
+  async markSubmitted(auto: boolean): Promise<boolean> {
+    if (this.submissionRecorded) return true;
+    if (this.recordingSubmission || !this.application) return false;
+    this.recordingSubmission = true;
+    this.stopConfirmation?.();
+    const saved = await logSubmission({
       applicationId: this.application.id,
       submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || []) },
       resumeId: this.data.defaultResume?.id
     });
+    this.recordingSubmission = false;
+    if (!saved) {
+      this.panel?.setStatus({
+        pageNumber: this.currentPage?.index || 1, title: this.currentPage?.title || '',
+        message: 'Odos could not save this submission. Click Mark Submitted to retry, or update its status in the dashboard.'
+      });
+      return false;
+    }
+    this.submissionRecorded = true;
     if (this.panel) {
-      this.panel.showSubmittedNotice();
+      if (auto) this.panel.showSubmittedNotice();
     } else if (auto) {
       // Panel closed but the application went through: keep hand-typed answers as drafts.
       const edits = collectManualEdits(this.allFields, this.allSnapshots());
       for (const e of edits) void saveAnswer({ question: e.field.label, answer: e.value, autoFill: false });
       if (edits.length > 0) console.log(`[Odos] Saved ${edits.length} hand-typed answer(s) as drafts.`);
     }
+    return true;
   }
 
   private observeConfirmation(): void {
     const check = () => {
       if (this.adapter.confirmationDetected(new URL(window.location.href), document)) {
         this.markSubmitted(true);
-        observer.disconnect();
       }
     };
     const observer = new MutationObserver(check);
     observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', check);
     window.addEventListener('hashchange', check);
+    this.stopConfirmation = () => {
+      observer.disconnect();
+      window.removeEventListener('popstate', check);
+      window.removeEventListener('hashchange', check);
+    };
   }
 
   /** For tests and diagnostics. */

@@ -72,12 +72,16 @@ describe('Review panel learning loop (R1 status rows, R7 answer-in-panel, save-o
       { field: { id: 'b', name: 'b', label: 'Favorite language', type: 'text', element: text, required: false } as FormField, value: 'TypeScript' }
     ];
     const onSaveAnswers = vi.fn(async (_edits: ManualEdit[]) => {});
-    const onConfirmSubmitted = vi.fn();
+    const onConfirmSubmitted = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const panel = new ReviewPanelController({ job: { company: 'Acme' }, filledFields: [], emptyFields: [], onConfirmSubmitted, getManualEdits: () => edits, onSaveAnswers });
     panel.render();
     const shadow = (panel as any).shadow as ShadowRoot;
     (shadow.getElementById('btn-mark-submitted') as HTMLButtonElement).click();
-    expect(onConfirmSubmitted).toHaveBeenCalled();
+    await Promise.resolve();
+    expect(shadow.querySelector('#save-offer')).toBeNull();
+    (shadow.getElementById('btn-mark-submitted') as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(onConfirmSubmitted).toHaveBeenCalledTimes(2);
     const boxes = shadow.querySelectorAll<HTMLInputElement>('#save-offer input[type=checkbox]');
     expect(boxes.length).toBe(2);
     boxes[1].checked = false;

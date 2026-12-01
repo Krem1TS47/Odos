@@ -68,11 +68,14 @@
         "*://jobs.eu.lever.co/*",
         "*://jobs.ashbyhq.com/*",
         "*://*.myworkdayjobs.com/*",
-        "*://*.myworkdaysite.com/*"
+        "*://*.myworkdaysite.com/*",
+        "*://jobs.smartrecruiters.com/*",
+        "*://*.icims.com/*",
+        "*://apply.workable.com/*"
       ],
       "js": ["content.js"],
       "all_frames": true,
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ]
 }

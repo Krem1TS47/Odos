@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { repository } from '../core/storage/repository';
+import { SUBMISSION_RETENTION_MS, SUBMISSION_REVISION_KEY } from '../core/submissionRetention';
 import { Sparkles, LayoutDashboard, Globe, Check } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -13,13 +14,13 @@ export const App: React.FC = () => {
   const [pageType, setPageType] = useState<'listing' | 'application' | 'unknown'>('unknown');
   const [jobInfo, setJobInfo] = useState<{ title?: string; company?: string } | null>(null);
   const [appCount, setAppCount] = useState<number>(0);
-  const [duplicateInfo, setDuplicateInfo] = useState<{ isDuplicate: boolean; audit?: any; application?: any } | null>(null);
+  const [duplicateInfo, setDuplicateInfo] = useState<Awaited<ReturnType<typeof repository.checkDuplicateApplication>> | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isRunning, setIsRunning] = useState<boolean>(false);
 
   useEffect(() => {
     // Fetch stats
-    repository.listApplications().then((apps) => setAppCount(apps.length));
+    repository.listApplications().then((apps) => setAppCount(apps.filter(app => !app.archivedAt).length));
 
     // Get current tab & request detection from content script
     if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.query) {
@@ -27,11 +28,6 @@ export const App: React.FC = () => {
         const tab = tabs[0];
         if (tab?.url) {
           setCurrentUrl(tab.url);
-          repository.checkDuplicateApplication({ url: tab.url }).then((dup) => {
-            if (dup.isDuplicate) {
-              setDuplicateInfo(dup);
-            }
-          });
           if (tab.id) {
             chrome.tabs.sendMessage(tab.id, { type: 'GET_DETECTION' }, (response) => {
               if (response?.success && response.detection) {
@@ -51,6 +47,39 @@ export const App: React.FC = () => {
       });
     }
   }, []);
+
+  useEffect(() => {
+    if (!currentUrl) return;
+    let revision = 0;
+    let expiryTimer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      const requested = ++revision;
+      clearTimeout(expiryTimer);
+      setDuplicateInfo(null);
+      try {
+        const match = await repository.checkDuplicateApplication({ url: currentUrl });
+        if (requested !== revision) return;
+        setDuplicateInfo(match);
+        const submittedAt = match.application?.submittedAt || match.audit?.appliedAt;
+        if (match.isDuplicate && submittedAt) {
+          const remaining = Date.parse(submittedAt) + SUBMISSION_RETENTION_MS - Date.now();
+          if (Number.isFinite(remaining)) expiryTimer = setTimeout(refresh, Math.min(Math.max(0, remaining), 2_147_483_647));
+        }
+      } catch {
+        if (requested === revision) setStatusMessage('Could not check submission history. Reopen Odos to try again.');
+      }
+    };
+    void refresh();
+    const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === 'local' && SUBMISSION_REVISION_KEY in changes) void refresh();
+    };
+    chrome.storage?.onChanged?.addListener(onChanged);
+    return () => {
+      ++revision;
+      clearTimeout(expiryTimer);
+      chrome.storage?.onChanged?.removeListener(onChanged);
+    };
+  }, [currentUrl]);
 
   const handleOpenDashboard = (tab?: string) => {
     const targetHash = tab ? `#${tab}` : '';
@@ -115,6 +144,7 @@ export const App: React.FC = () => {
       return currentUrl;
     }
   })() : 'No active page';
+  const submittedAt = duplicateInfo?.application?.submittedAt || duplicateInfo?.audit?.appliedAt;
 
   return (
     <div className="w-[320px] bg-background text-foreground p-4 select-none">
@@ -137,7 +167,7 @@ export const App: React.FC = () => {
           onClick={() => handleOpenDashboard('applications')}
           title="Open Applications in Dashboard"
         >
-          {appCount} Applied
+          {appCount} tracked
         </Badge>
       </div>
 
@@ -197,18 +227,10 @@ export const App: React.FC = () => {
         </Card>
 
         {duplicateInfo?.isDuplicate && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900 leading-snug flex items-start gap-2 shadow-xs">
-            <span className="text-amber-600 font-bold">⚠️</span>
-            <div>
-              <div className="font-semibold text-amber-950">Already Applied</div>
-              <div className="text-[10px] text-amber-800 mt-0.5">
-                You already applied to this role
-                {duplicateInfo.audit?.appliedAt
-                  ? ` on ${new Date(duplicateInfo.audit.appliedAt).toLocaleDateString()}`
-                  : ''}. Duplicate protection is active.
-              </div>
-            </div>
-          </div>
+          <p id="submission-marker" role="status" className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <Check aria-hidden="true" className="h-3.5 w-3.5" />
+            Already submitted{submittedAt && ` on ${new Date(submittedAt).toLocaleDateString()}`}
+          </p>
         )}
 
         {statusMessage && (
@@ -222,7 +244,8 @@ export const App: React.FC = () => {
         <div className="space-y-2 pt-1">
           <Button
             onClick={handleRunOdos}
-            disabled={isRunning}
+            disabled={isRunning || !duplicateInfo || duplicateInfo.isDuplicate}
+            aria-describedby={duplicateInfo?.isDuplicate ? 'submission-marker' : undefined}
             className="w-full h-9 gap-2 font-medium"
           >
             <Sparkles className="h-3.5 w-3.5" />

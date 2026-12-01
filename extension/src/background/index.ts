@@ -1,6 +1,4 @@
 import { repository } from '../core/storage/repository';
-import { generateDedupeKey } from '../core/dedupe';
-import { Job } from '../core/models';
 import bundledConfig from '../core/config/bundledConfig.json';
 import { PromptApiProvider, SemanticMatcher, SemanticRequest } from '../core/semantic';
 import { loadSettings } from '../core/settings';
@@ -170,47 +168,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
 
         case 'LOG_PREFILLED_APPLICATION': {
-          const { company, title, url, descriptionText } = message.payload;
-          const dedupeKey = generateDedupeKey(company, title, url);
-
-          let job = await repository.findJobByDedupeKey(dedupeKey);
-          let isDuplicate = false;
-
-          if (!job) {
-            const newJob: Job = {
-              id: crypto.randomUUID(),
-              company,
-              title,
-              url,
-              descriptionText: descriptionText || '',
-              firstSeenAt: new Date().toISOString(),
-              dedupeKey
-            };
-            await repository.upsertJob(newJob);
-            job = newJob;
-          } else {
-            isDuplicate = true;
-          }
-
-          let app = await repository.getApplicationByJobId(job.id);
-          if (!app) {
-            app = await repository.createPrefilledApplication(job.id, message.payload.resumeId);
-          }
-
-          const dupCheck = await repository.checkDuplicateApplication({ url, company, title });
-          const alreadyApplied = dupCheck.isDuplicate || (app?.status === 'submitted');
-          const priorAudit = dupCheck.audit;
-
-          sendResponse({
-            success: true,
-            data: {
-              job,
-              application: app,
-              isDuplicate,
-              alreadyApplied,
-              priorAudit
-            }
-          });
+          sendResponse({ success: true, data: await repository.prepareApplication(message.payload) });
           break;
         }
 
@@ -218,6 +176,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const { url, company, title } = message.payload || {};
           const result = await repository.checkDuplicateApplication({ url, company, title });
           sendResponse({ success: true, data: result });
+          break;
+        }
+
+        case 'GET_SUBMISSION_MARKER': {
+          const result = await repository.checkDuplicateApplication({ url: message.url, company: message.company, title: message.title });
+          const submittedAt = result.application?.submittedAt || result.audit?.appliedAt || null;
+          sendResponse({ success: true, data: { submittedAt } });
           break;
         }
 
@@ -249,7 +214,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'GET_APPLICATION': {
           const application = await repository.getApplication(message.applicationId);
           const job = await repository.getJob(message.jobId);
-          sendResponse(application && job ? { success: true, data: { application, job } } : { success: false, error: 'Application not found' });
+          sendResponse(application && job && application.jobId === job.id ? { success: true, data: { application, job } } : { success: false, error: 'Application not found' });
           break;
         }
 

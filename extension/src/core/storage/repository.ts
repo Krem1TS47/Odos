@@ -10,11 +10,66 @@ import {
   Application,
   ApplicationSchema,
   ApplicationStatus,
+  PreparedApplication,
+  submissionDate,
   ApplicationEvent,
   ApplicationAudit,
   ApplicationAuditSchema
 } from '../models';
-import { canonicalizeJobUrl, isSameJobUrl, generateDedupeKey } from '../dedupe';
+import { canonicalizeJobUrl, generateDedupeKey } from '../dedupe';
+import { SUBMISSION_RETENTION_MS, SUBMISSION_REVISION_KEY } from '../submissionRetention';
+
+// The archive is a time-based view of the original records. It also works after
+// a long browser shutdown, without depending on a worker or a scheduled write.
+function archiveDate(date: string | undefined, now = Date.now()): string | undefined {
+  const expires = Date.parse(date || '') + SUBMISSION_RETENTION_MS;
+  return expires <= now ? new Date(expires).toISOString() : undefined;
+}
+
+function withArchiveDate(app: Application, now = Date.now()): Application {
+  if (app.status !== 'submitted') return app;
+  const submittedAt = submissionDate(app);
+  return { ...app, submittedAt, archivedAt: archiveDate(submittedAt, now) };
+}
+
+type PostingRole = { company?: string; title?: string };
+
+// A shared careers or application form can serve many roles at the same address.
+// Use a URL alone only when it identifies a particular posting.
+function isSharedJobUrl(canonicalUrl: string): boolean {
+  try {
+    const url = new URL(canonicalUrl);
+    const sharedPath = /^(?:\/(?:jobs?|careers?|openings|vacancies|apply|application|app))*\/?$/i.test(url.pathname);
+    const board = /^(?:(?:job-)?boards(?:\.eu)?\.greenhouse\.io|jobs\.(?:eu\.)?lever\.co|jobs\.ashbyhq\.com)$/i.test(url.hostname);
+    const workday = /\.(?:myworkdayjobs|myworkdaysite)\.com$/i.test(url.hostname);
+    if (!sharedPath && !(board && /^\/[^/]+$/.test(url.pathname)) && !(workday && !/\/(?:job|details)\//i.test(url.pathname))) return false;
+    const hash = url.hash.slice(1);
+    const query = new URLSearchParams(url.search);
+    new URLSearchParams(hash.split('?')[1]).forEach((value, key) => query.append(key, value));
+    const hasPostingId = [...query].some(([key, value]) => value && /^(?:id|token|gh_jid|(?:job|posting|req(?:uisition)?|vacancy|position)(?:[_-]?(?:id|number|code|no))?)$/i.test(key));
+    return !hasPostingId && !/\/(?:jobs?|details|openings|vacancies|positions?)\/[^/?#]+/i.test(hash);
+  } catch {
+    return true;
+  }
+}
+
+function samePostingRole(left: PostingRole, right: PostingRole): boolean {
+  const normalize = (label?: string) => label?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
+  const company = normalize(left.company);
+  const title = normalize(left.title);
+  return Boolean(company && title && company !== 'unknown company' && title !== 'job application'
+    && company === normalize(right.company) && title === normalize(right.title));
+}
+
+async function notifySubmissionChange(): Promise<void> {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.set({ [SUBMISSION_REVISION_KEY]: crypto.randomUUID() });
+    }
+  } catch (err) {
+    console.warn('[Odos] Could not refresh submission markers:', err);
+  }
+}
 
 async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
   if (typeof blob.arrayBuffer === 'function') {
@@ -338,7 +393,7 @@ export class StorageRepository {
   }
 
   async upsertJob(job: Job): Promise<string> {
-    const validated = JobSchema.parse(job);
+    const validated = JobSchema.parse({ ...job, canonicalUrl: canonicalizeJobUrl(job.url) });
     await this.db.jobs.put(validated);
     return validated.id;
   }
@@ -348,11 +403,36 @@ export class StorageRepository {
   }
 
   async getApplication(id: string): Promise<Application | undefined> {
-    return this.db.applications.get(id);
+    const app = await this.db.applications.get(id);
+    return app && withArchiveDate(app);
   }
 
   async getApplicationByJobId(jobId: string): Promise<Application | undefined> {
-    return this.db.applications.where('jobId').equals(jobId).first();
+    const attempts = await this.db.applications.where('jobId').equals(jobId).sortBy('prefilledAt');
+    const newest = attempts.at(-1);
+    const latest = attempts.find(a => a.status === 'prefilled' && a.prefilledAt === newest?.prefilledAt) ?? newest;
+    return latest && withArchiveDate(latest);
+  }
+
+  async prepareApplication(input: { company: string; title: string; url: string; descriptionText?: string; resumeId?: string }): Promise<PreparedApplication> {
+    const { company, title, url, descriptionText, resumeId } = input;
+    return this.db.transaction('rw', this.db.jobs, this.db.applications, this.db.applicationAudits, async () => {
+      const duplicate = await this.checkDuplicateApplication(input);
+      if (duplicate.isDuplicate) {
+        return { job: duplicate.job, application: duplicate.application, alreadyApplied: true, isDuplicate: true, priorAudit: duplicate.audit };
+      }
+      const canonicalUrl = canonicalizeJobUrl(url);
+      const jobs = this.db.jobs.where('canonicalUrl').equals(canonicalUrl);
+      let job = await (isSharedJobUrl(canonicalUrl) ? jobs.filter(j => samePostingRole(input, j)) : jobs).first();
+      const isDuplicate = Boolean(job);
+      if (!job) {
+        job = JobSchema.parse({ company, title, url, descriptionText, canonicalUrl, dedupeKey: generateDedupeKey(company, title, url) });
+        await this.db.jobs.add(job);
+      }
+      const existing = await this.getApplicationByJobId(job.id);
+      const application = existing?.status === 'prefilled' ? existing : await this.createPrefilledApplication(job.id, resumeId);
+      return { job, application, isDuplicate, alreadyApplied: false };
+    });
   }
 
   async createPrefilledApplication(jobId: string, resumeId?: string): Promise<Application> {
@@ -384,52 +464,27 @@ export class StorageRepository {
     newStatus: ApplicationStatus,
     note?: string
   ): Promise<Application> {
-    const app = await this.db.applications.get(id);
-    if (!app) {
-      throw new Error(`Application ${id} not found`);
-    }
+    const updated = await this.db.transaction('rw', this.db.applications, this.db.jobs, this.db.applicationAudits, async () => {
+      const app = await this.db.applications.get(id);
+      if (!app) throw new Error(`Application ${id} not found`);
+      const previousStatus = app.status;
+      const now = new Date().toISOString();
+      app.status = newStatus;
+      if (newStatus === 'prefilled' && previousStatus !== 'prefilled') delete app.submittedAt;
+      if (newStatus === 'submitted' && !app.submittedAt) app.submittedAt = previousStatus === 'submitted' ? submissionDate(app) : now;
 
-    const previousStatus = app.status;
-    app.status = newStatus;
-    if (newStatus === 'submitted' && !app.submittedAt) {
-      app.submittedAt = new Date().toISOString();
-    }
-
-    const event: ApplicationEvent = {
-      id: crypto.randomUUID(),
-      at: new Date().toISOString(),
-      type: 'status_change',
-      data: { from: previousStatus, to: newStatus, note }
-    };
-    app.events.push(event);
-
-    if (note) {
-      app.notes = app.notes ? `${app.notes}\n${note}` : note;
-    }
-
-    const validated = ApplicationSchema.parse(app);
-    await this.db.applications.put(validated);
-
-    if (newStatus === 'submitted') {
-      try {
-        const job = await this.db.jobs.get(app.jobId);
-        if (job) {
-          await this.recordApplicationAudit({
-            url: job.url,
-            company: job.company,
-            title: job.title,
-            appliedAt: app.submittedAt || new Date().toISOString(),
-            applicationId: app.id,
-            jobId: job.id,
-            source: 'manual'
-          });
-        }
-      } catch (auditErr) {
-        console.warn('[Odos] Failed to record application audit entry on status update:', auditErr);
-      }
-    }
-
-    return validated;
+      const event: ApplicationEvent = {
+        id: crypto.randomUUID(), at: now, type: 'status_change',
+        data: { from: previousStatus, to: newStatus, note }
+      };
+      app.events.push(event);
+      if (note) app.notes = app.notes ? `${app.notes}\n${note}` : note;
+      await this.db.applications.put(ApplicationSchema.parse(app));
+      if (newStatus === 'submitted') await this.writeSubmissionAudit(app, 'manual');
+      return withArchiveDate(app);
+    });
+    await notifySubmissionChange();
+    return updated;
   }
 
   async markApplicationSubmitted(
@@ -437,68 +492,54 @@ export class StorageRepository {
     submittedAnswers: Record<string, string>,
     resumeId?: string
   ): Promise<Application> {
-    const app = await this.db.applications.get(id);
-    if (!app) {
-      throw new Error(`Application ${id} not found`);
-    }
+    const updated = await this.db.transaction('rw', this.db.applications, this.db.jobs, this.db.applicationAudits, async () => {
+      const app = await this.db.applications.get(id);
+      if (!app) throw new Error(`Application ${id} not found`);
+      if (app.status === 'submitted') return withArchiveDate(app);
 
-    const previousStatus = app.status;
-    app.status = 'submitted';
-    app.submittedAt = new Date().toISOString();
-    app.submittedAnswers = submittedAnswers;
-    if (resumeId) app.resumeId = resumeId;
-
-    app.events.push({
-      id: crypto.randomUUID(),
-      at: new Date().toISOString(),
-      type: 'status_change',
-      data: { from: previousStatus, to: 'submitted', snapshotCount: Object.keys(submittedAnswers).length }
+      const now = new Date().toISOString();
+      app.events.push({
+        id: crypto.randomUUID(), at: now, type: 'status_change',
+        data: { from: app.status, to: 'submitted', snapshotCount: Object.keys(submittedAnswers).length }
+      });
+      app.status = 'submitted';
+      app.submittedAt = app.submittedAt || now;
+      app.submittedAnswers = submittedAnswers;
+      if (resumeId) app.resumeId = resumeId;
+      await this.db.applications.put(ApplicationSchema.parse(app));
+      await this.writeSubmissionAudit(app, 'extension');
+      return withArchiveDate(app);
     });
+    await notifySubmissionChange();
+    return updated;
+  }
 
-    const validated = ApplicationSchema.parse(app);
-    await this.db.applications.put(validated);
-
-    try {
-      const job = await this.db.jobs.get(app.jobId);
-      if (job) {
-        await this.recordApplicationAudit({
-          url: job.url,
-          company: job.company,
-          title: job.title,
-          appliedAt: app.submittedAt || new Date().toISOString(),
-          applicationId: app.id,
-          jobId: job.id,
-          source: 'extension'
-        });
-      }
-    } catch (auditErr) {
-      console.warn('[Odos] Failed to record application audit entry on submit:', auditErr);
-    }
-
-    return validated;
+  private async writeSubmissionAudit(app: Application, source: ApplicationAudit['source']): Promise<void> {
+    const job = await this.db.jobs.get(app.jobId);
+    if (job) await this.putAudit({
+      url: job.url, company: job.company, title: job.title, appliedAt: submissionDate(app),
+      applicationId: app.id, jobId: job.id, source
+    });
   }
 
   async addApplicationNote(id: string, noteText: string): Promise<Application> {
-    const app = await this.db.applications.get(id);
-    if (!app) {
-      throw new Error(`Application ${id} not found`);
-    }
-
-    app.notes = app.notes ? `${app.notes}\n${noteText}` : noteText;
-    app.events.push({
-      id: crypto.randomUUID(),
-      at: new Date().toISOString(),
-      type: 'note',
-      data: { note: noteText }
+    return this.db.transaction('rw', this.db.applications, async () => {
+      const app = await this.db.applications.get(id);
+      if (!app) throw new Error(`Application ${id} not found`);
+      app.notes = app.notes ? `${app.notes}\n${noteText}` : noteText;
+      app.events.push({
+        id: crypto.randomUUID(), at: new Date().toISOString(), type: 'note', data: { note: noteText }
+      });
+      const validated = ApplicationSchema.parse(app);
+      await this.db.applications.put(validated);
+      return withArchiveDate(validated);
     });
-
-    const validated = ApplicationSchema.parse(app);
-    await this.db.applications.put(validated);
-    return validated;
   }
 
   async listApplications(): Promise<Application[]> {
-    return this.db.applications.orderBy('prefilledAt').reverse().toArray();
+    const apps = await this.db.applications.orderBy('prefilledAt').reverse().toArray();
+    const now = Date.now();
+    return apps.map(app => withArchiveDate(app, now));
   }
 
   // ==========================================
@@ -508,8 +549,37 @@ export class StorageRepository {
   async recordApplicationAudit(
     audit: Partial<ApplicationAudit> & { url: string; company: string; title: string }
   ): Promise<ApplicationAudit> {
-    const canonicalUrl = audit.canonicalUrl || canonicalizeJobUrl(audit.url);
-    const existing = await this.db.applicationAudits.where('canonicalUrl').equals(canonicalUrl).first();
+    const record = await this.db.transaction('rw', this.db.jobs, this.db.applications, this.db.applicationAudits, async () => {
+      if (audit.source === 'manual' && !audit.id && !audit.applicationId) {
+        const match = await this.checkDuplicateApplication(audit);
+        if (match.application) return this.putAudit({
+          ...audit, applicationId: match.application.id, jobId: match.application.jobId,
+          appliedAt: match.application.submittedAt, source: match.audit?.source || audit.source
+        });
+      }
+      return this.putAudit(audit);
+    });
+    await notifySubmissionChange();
+    return record;
+  }
+
+  private async putAudit(
+    audit: Partial<ApplicationAudit> & { url: string; company: string; title: string }
+  ): Promise<ApplicationAudit> {
+    const canonicalUrl = canonicalizeJobUrl(audit.url);
+    // A new attempt or a new manual report after expiry gets a separate history entry.
+    let existing: ApplicationAudit | undefined;
+    if (audit.id) {
+      existing = await this.db.applicationAudits.get(audit.id);
+    } else if (audit.applicationId) {
+      existing = await this.db.applicationAudits.where('applicationId').equals(audit.applicationId).first();
+    } else {
+      const shared = isSharedJobUrl(canonicalUrl);
+      existing = await this.db.applicationAudits.where('canonicalUrl').equals(canonicalUrl)
+        .filter(a => !a.applicationId && a.source === (audit.source || 'extension') && !archiveDate(a.appliedAt)
+          && (!shared || samePostingRole(audit, a))).first();
+    }
+    const appliedAt = audit.applicationId && !audit.id ? audit.appliedAt : existing?.appliedAt ?? audit.appliedAt;
 
     const record: ApplicationAudit = {
       id: existing?.id || audit.id || crypto.randomUUID(),
@@ -517,7 +587,7 @@ export class StorageRepository {
       canonicalUrl,
       company: audit.company.trim(),
       title: audit.title.trim(),
-      appliedAt: audit.appliedAt || new Date().toISOString(),
+      appliedAt: appliedAt || existing?.appliedAt || new Date().toISOString(),
       applicationId: audit.applicationId || existing?.applicationId,
       jobId: audit.jobId || existing?.jobId,
       source: audit.source || existing?.source || 'extension',
@@ -532,12 +602,9 @@ export class StorageRepository {
   async findAuditByUrl(url: string): Promise<ApplicationAudit | undefined> {
     if (!url) return undefined;
     const canonical = canonicalizeJobUrl(url);
-    const byCanonical = await this.db.applicationAudits.where('canonicalUrl').equals(canonical).first();
-    if (byCanonical) return byCanonical;
-
-    // Fallback: check across all audits if any match using isSameJobUrl
-    const all = await this.db.applicationAudits.toArray();
-    return all.find((a) => isSameJobUrl(a.url, url) || isSameJobUrl(a.canonicalUrl, url));
+    if (isSharedJobUrl(canonical)) return undefined;
+    const audits = await this.db.applicationAudits.where('canonicalUrl').equals(canonical).sortBy('appliedAt');
+    return audits.reverse().find(a => !archiveDate(a.appliedAt));
   }
 
   async checkDuplicateApplication(params: {
@@ -546,73 +613,49 @@ export class StorageRepository {
     title?: string;
   }): Promise<{ isDuplicate: boolean; audit?: ApplicationAudit; application?: Application; job?: Job }> {
     if (!params.url) return { isDuplicate: false };
-
-    // 1. Check applicationAudits
-    const audit = await this.findAuditByUrl(params.url);
-    if (audit) {
-      let app: Application | undefined;
-      let job: Job | undefined;
-      if (audit.applicationId) app = await this.db.applications.get(audit.applicationId);
-      if (audit.jobId) job = await this.db.jobs.get(audit.jobId);
-      return { isDuplicate: true, audit, application: app, job };
-    }
-
-    // 2. Check submitted applications in applications table
-    const targetCanonical = canonicalizeJobUrl(params.url);
-    const allJobs = await this.db.jobs.toArray();
-    for (const j of allJobs) {
-      if (isSameJobUrl(j.url, params.url) || canonicalizeJobUrl(j.url) === targetCanonical) {
-        const app = await this.getApplicationByJobId(j.id);
-        if (app && app.status === 'submitted') {
-          // Found an already submitted application; auto-record an audit entry
-          const newAudit = await this.recordApplicationAudit({
-            url: j.url,
-            company: j.company,
-            title: j.title,
-            appliedAt: app.submittedAt || app.prefilledAt,
-            applicationId: app.id,
-            jobId: j.id,
-            source: 'auto_detection'
-          });
-          return { isDuplicate: true, audit: newAudit, application: app, job: j };
-        }
+    const key = canonicalizeJobUrl(params.url);
+    if (!key) return { isDuplicate: false };
+    const shared = isSharedJobUrl(key);
+    if (shared && (!params.company || !params.title)) return { isDuplicate: false };
+    return this.db.transaction('r', this.db.jobs, this.db.applications, this.db.applicationAudits, async () => {
+      const jobRows = this.db.jobs.where('canonicalUrl').equals(key);
+      const auditRows = this.db.applicationAudits.where('canonicalUrl').equals(key);
+      const jobs = await (shared ? jobRows.filter(j => samePostingRole(params, j)) : jobRows).toArray();
+      const audits = await (shared ? auditRows.filter(a => samePostingRole(params, a)) : auditRows).toArray();
+      const now = Date.now();
+      const attempts = await this.db.applications.where('jobId').anyOf(jobs.map(j => j.id))
+        .filter(a => a.status === 'submitted').toArray();
+      const active = attempts.map(a => withArchiveDate(a, now))
+        .filter(a => !a.archivedAt && Number.isFinite(Date.parse(a.submittedAt || '')))
+        .sort((a, b) => Date.parse(b.submittedAt!) - Date.parse(a.submittedAt!));
+      const application = active[0];
+      if (application) {
+        const job = jobs.find(j => j.id === application.jobId);
+        const audit = audits.find(a => a.applicationId === application.id);
+        return { isDuplicate: true, job, application, audit };
       }
-    }
-
-    // 3. If company and title are provided, check dedupe key
-    if (params.company && params.title) {
-      const dedupeKey = generateDedupeKey(params.company, params.title, params.url);
-      const jobByKey = await this.findJobByDedupeKey(dedupeKey);
-      if (jobByKey) {
-        const app = await this.getApplicationByJobId(jobByKey.id);
-        if (app && app.status === 'submitted') {
-          const newAudit = await this.recordApplicationAudit({
-            url: jobByKey.url,
-            company: jobByKey.company,
-            title: jobByKey.title,
-            appliedAt: app.submittedAt || app.prefilledAt,
-            applicationId: app.id,
-            jobId: jobByKey.id,
-            source: 'auto_detection'
-          });
-          return { isDuplicate: true, audit: newAudit, application: app, job: jobByKey };
-        }
-      }
-    }
-
-    return { isDuplicate: false };
+      // A manually logged applied link can predate the tracker. Linked audits are
+      // history only: the application’s current status decides whether it blocks.
+      const manual = audits.filter(a => !a.applicationId && a.source === 'manual' && Date.parse(a.appliedAt) + SUBMISSION_RETENTION_MS > now)
+        .sort((a, b) => Date.parse(b.appliedAt) - Date.parse(a.appliedAt))[0];
+      return manual ? { isDuplicate: true, audit: manual } : { isDuplicate: false };
+    });
   }
 
   async listApplicationAudits(): Promise<ApplicationAudit[]> {
-    return this.db.applicationAudits.orderBy('appliedAt').reverse().toArray();
+    const records = await this.db.applicationAudits.orderBy('appliedAt').reverse().toArray();
+    const now = Date.now();
+    return records.map(audit => ({ ...audit, archivedAt: archiveDate(audit.appliedAt, now) }));
   }
 
   async deleteApplicationAudit(id: string): Promise<void> {
     await this.db.applicationAudits.delete(id);
+    await notifySubmissionChange();
   }
 
   async clearApplicationAudits(): Promise<void> {
     await this.db.applicationAudits.clear();
+    await notifySubmissionChange();
   }
 
   // ==========================================
@@ -632,6 +675,7 @@ export class StorageRepository {
         await this.db.applicationAudits.clear();
       }
     );
+    await notifySubmissionChange();
   }
 }
 

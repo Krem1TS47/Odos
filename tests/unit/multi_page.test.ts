@@ -187,10 +187,11 @@ function mountWizard(opts: { requireUnknown?: boolean } = {}) {
   return state;
 }
 
-function mockBackground() {
+function mockBackground(overrides: Record<string, unknown> = {}) {
   const sent: any[] = [];
   (chrome.runtime.sendMessage as any).mockImplementation(async (msg: any) => {
     sent.push(msg);
+    if (msg.type in overrides) return { success: true, data: overrides[msg.type] };
     switch (msg.type) {
       case 'GET_PAGE_DATA':
         return { success: true, data: { profile, answers: [], settings: DEFAULT_SETTINGS } };
@@ -233,6 +234,31 @@ describe('ApplicationRun through a Workday-style wizard', () => {
     expect(sent.filter((m) => m.type === 'LOG_PREFILLED_APPLICATION').length).toBe(1);
     run.cancel();
   }, 30000);
+
+  it.each(['new run', 'submitted continuation', 'continuation with a manual submission'])(
+    'stops a %s for an already-submitted job before filling or advancing',
+    async scenario => {
+      const wizard = mountWizard();
+      const job = { id: 'saved-job', url: 'https://example.wd1.myworkdayjobs.com/Careers/job/Engineer_R123' };
+      const app = { id: 'saved-app', jobId: job.id, status: scenario === 'submitted continuation' ? 'submitted' : 'prefilled' };
+      const sent = mockBackground({
+        LOG_PREFILLED_APPLICATION: { alreadyApplied: true, isDuplicate: true },
+        GET_APPLICATION: { application: app, job },
+        GET_SUBMISSION_MARKER: { submittedAt: scenario === 'continuation with a manual submission' ? new Date().toISOString() : null },
+      });
+      const run = new ApplicationRun();
+      const continuation = { applicationId: app.id, jobId: job.id, adapterId: 'workday', pageIndex: 1, submittedSoFar: {} };
+      await run.start(scenario === 'new run' ? undefined : continuation);
+      expect(run.stopDecision?.reason).toBe('already_applied');
+      await run.resume();
+      expect((document.getElementById('fn') as HTMLInputElement).value).toBe('');
+      expect(wizard.nextClicks).toBe(0);
+      expect(wizard.submitted).toBe(false);
+      expect(sent.some(m => m.type === 'ARM_CONTINUATION' || m.type === 'LOG_SUBMISSION')).toBe(false);
+      if (scenario !== 'new run') expect(sent.some(m => m.type === 'LOG_PREFILLED_APPLICATION')).toBe(false);
+      run.cancel();
+    }
+  );
 
   it('stops on a step with an unanswerable required question, then Continue moves on', async () => {
     const wizard = mountWizard({ requireUnknown: true });

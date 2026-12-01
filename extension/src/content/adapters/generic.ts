@@ -1,3 +1,4 @@
+import { hasApplicationConfirmation } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { createNavigator } from '../../core/navigation';
 import { Job } from '../../core/models';
@@ -97,24 +98,7 @@ export class GenericAdapter implements AtsAdapter {
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {
-    const urlPattern = /confirmation|applied|thank_you|success/i;
-    if (urlPattern.test(url.href)) {
-      return true;
-    }
-
-    const headings = Array.from(doc.querySelectorAll('h1, h2, h3, p'));
-    for (const h of headings) {
-      const text = (h.textContent || '').trim().toLowerCase();
-      if (
-        text.includes('application submitted') ||
-        text.includes('thank you for applying') ||
-        text.includes('thanks for applying')
-      ) {
-        return true;
-      }
-    }
-
-    return false;
+    return hasApplicationConfirmation(url, doc);
   }
 
   detectCaptcha(doc: Document): CaptchaDetection {

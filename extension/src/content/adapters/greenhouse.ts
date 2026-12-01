@@ -1,3 +1,4 @@
+import { hasApplicationConfirmation } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';
@@ -130,28 +131,7 @@ export class GreenhouseAdapter implements AtsAdapter {
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {
-    const urlPattern = /confirmation|applied|thank_you|success/i;
-    if (urlPattern.test(url.href)) {
-      return true;
-    }
-
-    const confirmationEl = doc.querySelector('#application_confirmation, .application-confirmation');
-    if (confirmationEl) return true;
-
-    const headings = Array.from(doc.querySelectorAll('h1, h2, h3, p, div.message'));
-    for (const h of headings) {
-      const text = (h.textContent || '').trim().toLowerCase();
-      if (
-        text.includes('thank you for applying') ||
-        text.includes('application submitted') ||
-        text.includes('application was submitted') ||
-        text.includes('thanks for applying')
-      ) {
-        return true;
-      }
-    }
-
-    return false;
+    return hasApplicationConfirmation(url, doc, '#application_confirmation, .application-confirmation');
   }
 
   detectCaptcha(doc: Document): CaptchaDetection {
