@@ -31,7 +31,7 @@ export interface PageFillResult extends FillResult {
 
 export function formIsUpdating(root: Document | Element): boolean {
   if (root instanceof Element && root.getAttribute('aria-busy') === 'true') return true;
-  const busy = root.querySelectorAll('[aria-busy="true"],[data-automation-id="loadingIndicator"],[data-automation-id="loadingSpinner"]');
+  const busy = root.querySelectorAll('[aria-busy="true"],[data-automation-id="loadingIndicator"],[data-automation-id="loadingSpinner"],[data-automation-id="file-upload-progress"]');
   return Array.from(busy).some(el => isElementVisible(el));
 }
 
@@ -83,7 +83,7 @@ function inventory(page: PageFillResult, input: PageFillInput): FormField[] {
     if (prior.type !== f.type) page.snapshots.delete(prior);
     // A dependent answer can replace a text input with a select, or a select with a
     // custom widget. Drop the old widget references while retaining its expected answer.
-    for (const key of ['dateParts','multiple','groupElements','groupButtons','trigger','optionSource','committedControl','manualControls','manualOnlyReason','dropdownVariant','options','optionValues'] as const) {
+    for (const key of ['dateParts','multiple','groupElements','groupButtons','trigger','optionSource','committedControl','manualControls','manualOnlyReason','dropdownVariant','options','optionValues','workdayUpload'] as const) {
       if (!(key in f)) delete prior[key];
     }
     prior.missingFromStep = false;
@@ -115,13 +115,14 @@ function checkCommits(page: PageFillResult, input: PageFillInput) {
       field.documentRole = role;
       field.documentFileName = selected?.fileName;
       const file = (field.element as HTMLInputElement).files?.[0];
-      if (input.documentSelections?.[role] && selected && file &&
+      if (input.adapter.id !== 'workday' && input.documentSelections?.[role] && selected && file &&
         (file.name !== selected.fileName || (selected.fileSize > 0 && file.size !== selected.fileSize))) {
         field.status = 'unverified';
         field.statusReason = 'document_mismatch';
         field.matchedValue = selected.fileName;
         continue;
       }
+      if (field.workdayUpload && !field.matchedValue && acceptCurrentAnswer(field)) continue;
     }
     if (field.matchedValue === undefined || !(field.status === 'verified' || field.status === 'unverified' || field.statusReason === 'existing_answer')) continue;
     if (field.statusReason === 'left_blank' && !hasAnswer(field) && !field.required) continue;
@@ -155,9 +156,14 @@ export function checkBeforeNext(page: PageFillResult, input: PageFillInput) {
 export async function refreshCurrentPage(page: PageFillResult, input: PageFillInput): Promise<void> {
   const doc = input.doc ?? document;
   const root = () => input.adapter.applicationRoot?.(doc) || doc.body;
+  let expandWorkday = input.adapter.id === 'workday' && !input.adapter.navigation.isFinalPage(doc);
   for (let pass = 0; pass < 5; pass++) {
     if (formIsUpdating(root()) && !await waitForCondition(() => !formIsUpdating(root()), 3000, 100)) break;
     await waitForSettle(root(), 600, 3000);
+    if (expandWorkday) {
+      expandWorkday = false;
+      await addProfileRows(root(), input.profile);
+    }
     const added = inventory(page, input);
     const pending = [...added, ...page.fields.filter(f => f.statusReason === 'question_added' && !added.includes(f))];
     if (!pending.length) break;
@@ -166,15 +172,19 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
   checkBeforeNext(page, input);
 }
 
+async function addProfileRows(root: ParentNode, profile: Profile) {
+  try {
+    await processDynamicAdditions(root, profile);
+  } catch (err) {
+    console.warn('[Odos] Dynamic additions error:', err);
+  }
+}
+
 export async function fillCurrentPage(input: PageFillInput): Promise<PageFillResult> {
   const doc = input.doc ?? document;
   const page = emptyPage();
   if (input.adapter.id === 'workday' && input.adapter.navigation.isFinalPage(doc)) return page;
-  try {
-    await processDynamicAdditions(input.adapter.applicationRoot?.(doc) || doc, input.profile);
-  } catch (err) {
-    console.warn('[Odos] Dynamic additions error:', err);
-  }
+  if (input.adapter.id !== 'workday') await addProfileRows(input.adapter.applicationRoot?.(doc) || doc, input.profile);
   await refreshCurrentPage(page, input);
   return page;
 }

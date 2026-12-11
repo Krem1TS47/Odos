@@ -78,6 +78,23 @@ export function matchesTerm(normText: string, normTerm: string, rawText?: string
   return normText.includes(normTerm);
 }
 
+// name:code[:alias], ordered so a name contained in another ("Kansas" in "Arkansas") comes second.
+const REGIONS: string[][] = ('district of columbia:dc:washington dc:washington d c,alabama:al,alaska:ak,arizona:az,arkansas:ar,' +
+  'california:ca,colorado:co,connecticut:ct,delaware:de,florida:fl,georgia:ga,hawaii:hi,idaho:id,illinois:il,indiana:in,iowa:ia,' +
+  'kansas:ks,kentucky:ky,louisiana:la,maine:me,maryland:md,massachusetts:ma,michigan:mi,minnesota:mn,mississippi:ms,missouri:mo,' +
+  'montana:mt,nebraska:ne,nevada:nv,new hampshire:nh,new jersey:nj,new mexico:nm,new york:ny,north carolina:nc,north dakota:nd,' +
+  'ohio:oh,oklahoma:ok,oregon:or,pennsylvania:pa,rhode island:ri,south carolina:sc,south dakota:sd,tennessee:tn,texas:tx,utah:ut,' +
+  'vermont:vt,west virginia:wv,virginia:va,washington:wa,wisconsin:wi,wyoming:wy,alberta:ab,british columbia:bc,manitoba:mb,' +
+  'new brunswick:nb,newfoundland and labrador:nl:newfoundland,northwest territories:nt,nova scotia:ns,nunavut:nu,ontario:on,' +
+  'prince edward island:pe:pei,quebec:qc,saskatchewan:sk,yukon:yt').split(',').map((entry) => entry.split(':'));
+
+/** "TX" or "Ontario" -> the country that state or province belongs to. */
+export function regionCountry(region: string): 'US' | 'CA' | undefined {
+  const name = region.trim().toLowerCase();
+  const index = name === 'georgia' ? -1 : REGIONS.findIndex(terms => terms.includes(name));
+  return index < 0 ? undefined : index < REGIONS.findIndex(terms => terms[0] === 'alberta') ? 'US' : 'CA';
+}
+
 /**
  * Common synonym dictionaries for job application dropdowns.
  */
@@ -234,6 +251,9 @@ export const SYNONYM_DICTIONARIES: Record<string, Record<string, string[]>> = {
     decline: ['prefer not to answer', 'i do not wish to answer', 'decline to state', 'prefer not to disclose', 'choose not to disclose']
   },
 
+  // US states and Canadian provinces: a saved "CA" or "ON" against lists of full names, and the reverse.
+  region: Object.fromEntries(REGIONS.map(([name, code, ...more]) => [name.replace(/ /g, '_'), [name, code, ...more]])),
+
   country: {
     united_states: ['united states', 'united states of america', 'usa', 'us', 'u s', 'u s a'],
     canada: ['canada', 'ca', 'can'],
@@ -338,16 +358,23 @@ export function findCategoryKey(dict: Record<string, string[]>, text: string): s
   const norm = normalizeOptionText(text);
   if (!norm) return null;
 
+  // A text that IS a term outranks one that merely contains another key's term
+  // ("West Virginia" must not resolve to "Virginia").
   for (const [key, terms] of Object.entries(dict)) {
-    if (key === norm) return key;
+    if (key === norm || terms.some((term) => normalizeOptionText(term) === norm)) return key;
+  }
+  // Otherwise the longest term found in the text decides: "I will not require sponsorship"
+  // contains both "require sponsorship" (yes) and "will not require sponsorship" (no).
+  let best: { key: string; length: number } | null = null;
+  for (const [key, terms] of Object.entries(dict)) {
     for (const term of terms) {
       const normTerm = normalizeOptionText(term);
-      if (matchesTerm(norm, normTerm, text)) {
-        return key;
+      if (matchesTerm(norm, normTerm, text) && (!best || normTerm.length > best.length)) {
+        best = { key, length: normTerm.length };
       }
     }
   }
-  return null;
+  return best ? best.key : null;
 }
 
 /**
@@ -426,22 +453,36 @@ function scorePool(pool: OptionCandidate[], desiredValue: string, hintCategory?:
     dictsToTest.push(...deriveApplicableDictionaries(pool));
   }
 
+  // Options a dictionary places in a different category than the answer ("No" for "Yes",
+  // "Nevada" for "VA") are wrong, however similar the spelling. Keep them out of the fuzzy tiers.
+  const contradicted = new Set<OptionCandidate>();
   for (const dict of dictsToTest) {
     const desiredCat = findCategoryKey(dict, desiredValue);
     if (!desiredCat) continue;
+    // Several options can share the answer's category ("Bachelor of Arts", "Bachelor of
+    // Science"): take the one whose wording is closest, the first on a tie.
+    let closest: OptionCandidate | null = null;
+    let closestSimilarity = -1;
     for (const c of pool) {
       const optCat = findCategoryKey(dict, c.text) || findCategoryKey(dict, c.value);
-      if (optCat && optCat === desiredCat) {
-        consider(c, 0.92, 'synonym');
-        break;
+      if (optCat !== desiredCat) {
+        if (optCat) contradicted.add(c);
+        continue;
+      }
+      const similarity = tokenSimilarity(c.text, desiredValue);
+      if (similarity > closestSimilarity) {
+        closest = c;
+        closestSimilarity = similarity;
       }
     }
+    if (closest) consider(closest, 0.92, 'synonym');
     if (bestMatch && (bestMatch as MatchResult).score >= 0.9) break;
   }
   if (bestMatch && (bestMatch as MatchResult).score >= 0.9) return bestMatch;
 
   // 4. Prefix match
-  for (const c of pool) {
+  const fuzzyPool = pool.filter((c) => !contradicted.has(c));
+  for (const c of fuzzyPool) {
     const normText = normalizeOptionText(c.text);
     const normVal = normalizeOptionText(c.value);
     if (normText.startsWith(normDesired) || (normVal && normVal.startsWith(normDesired))) {
@@ -453,7 +494,7 @@ function scorePool(pool: OptionCandidate[], desiredValue: string, hintCategory?:
   if (bestMatch && (bestMatch as MatchResult).score >= 0.85) return bestMatch;
 
   // 5. Substring inclusion / token overlap
-  for (const c of pool) {
+  for (const c of fuzzyPool) {
     const normText = normalizeOptionText(c.text);
     if (normText.length >= 3 && (normText.includes(normDesired) || normDesired.includes(normText))) {
       consider(c, 0.75, 'token_overlap');

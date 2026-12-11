@@ -57,3 +57,31 @@ describe('Dictionary scoping and short-token rules (R5)', () => {
     expect(res.selected).toBeNull();
   });
 });
+
+describe('dictionary categories follow the most specific wording', () => {
+  const candidates = (texts: string[]) => texts.map((text, index) => ({ text, value: '', index }));
+
+  it('never reads a negated option as its opposite', () => {
+    const options = candidates(['I am not authorized to work in this country', 'I am authorized to work in this country']);
+    expect(resolveOption(options, 'Yes', 'work_authorization').selected?.candidate.index).toBe(1);
+    expect(resolveOption(options, 'No', 'work_authorization').selected?.candidate.index).toBe(0);
+  });
+
+  it('refuses a similar-looking option from a different category', () => {
+    const { selected } = resolveOption(candidates(['Nevada', 'Kansas']), 'VA', 'region');
+    expect(selected).toBeNull();
+  });
+
+  it('tells apart names that contain one another', () => {
+    const options = candidates(['Arkansas', 'Kansas', 'Virginia', 'West Virginia']);
+    expect(resolveOption(options, 'KS', 'region').selected?.candidate.text).toBe('Kansas');
+    expect(resolveOption(options, 'WV', 'region').selected?.candidate.text).toBe('West Virginia');
+    expect(resolveOption(candidates(['AR', 'KS', 'ON', 'BC']), 'British Columbia', 'region').selected?.candidate.text).toBe('BC');
+  });
+
+  it('picks the closest wording among options of the same degree level', () => {
+    const options = candidates(['Bachelor of Arts (B.A.)', 'Bachelor of Science (B.S.)', 'Master of Science (M.S.)']);
+    expect(resolveOption(options, 'Bachelor of Science in Computer Science', 'degree').selected?.candidate.index).toBe(1);
+    expect(resolveOption(candidates(["Associate's", "Bachelor's", "Master's"]), 'Bachelor of Science', 'degree').selected?.candidate.index).toBe(1);
+  });
+});

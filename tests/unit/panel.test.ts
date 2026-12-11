@@ -257,3 +257,102 @@ describe('Review Panel UI (Step 8)', () => {
   });
 
 });
+
+describe('one review panel for the whole run', () => {
+  const field = (label: string, extra: Partial<FormField> = {}): FormField => {
+    const element = document.createElement('input');
+    document.body.appendChild(element);
+    return { id: label, name: label, label, type: 'text', element, required: true, ...extra };
+  };
+  const open = (empty: FormField[]) => {
+    const panel = new ReviewPanelController({ job: {}, filledFields: [], emptyFields: empty, onConfirmSubmitted: vi.fn() });
+    panel.render();
+    return { panel, shadow: (panel as any).shadow as ShadowRoot };
+  };
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('keeps the same host and stays minimized when the next step is shown', () => {
+    const { panel, shadow } = open([field('First question')]);
+    const host = document.getElementById('odos-review-panel-host');
+    shadow.getElementById('btn-toggle-expand')!.click();
+
+    panel.update({ job: {}, filledFields: [], emptyFields: [field('Second question'), field('Third question')], onConfirmSubmitted: vi.fn() });
+
+    expect(document.querySelectorAll('#odos-review-panel-host').length).toBe(1);
+    expect(document.getElementById('odos-review-panel-host')).toBe(host);
+    expect(shadow.getElementById('panel-content')!.hidden).toBe(true);
+    expect(shadow.querySelector('.field-list')!.textContent).toContain('Second question');
+    expect(shadow.querySelector('.field-list')!.textContent).not.toContain('First question');
+    // Minimized, the header says what is waiting.
+    expect(shadow.querySelector('.panel-context')!.textContent).toBe('2 questions need review');
+  });
+
+  it('hides the previous step while Odos is working and returns to the review afterwards', () => {
+    const { panel, shadow } = open([field('First question')]);
+    panel.setStatus({ pageNumber: 2, title: 'Experience', message: 'Filling in your saved answers…', working: true });
+    expect(shadow.querySelector('.field-list')).toBeNull();
+    expect(shadow.querySelector('[role="status"]')!.textContent).toBe('Filling in your saved answers…');
+    expect(shadow.querySelector('.odos-panel')!.getAttribute('aria-busy')).toBe('true');
+
+    panel.update({ job: {}, filledFields: [], emptyFields: [field('Second question')], onConfirmSubmitted: vi.fn() });
+    expect(shadow.querySelector('.field-list')!.textContent).toContain('Second question');
+    expect(shadow.querySelector('.odos-panel')!.hasAttribute('aria-busy')).toBe(false);
+  });
+
+  it('returns to the page when a single-page application replaces the body', () => {
+    const { panel } = open([field('First question')]);
+    const host = document.getElementById('odos-review-panel-host');
+    document.body.innerHTML = '<main></main>';
+    panel.update({ job: {}, filledFields: [], emptyFields: [], onConfirmSubmitted: vi.fn() });
+    expect(document.getElementById('odos-review-panel-host')).toBe(host);
+  });
+
+  it('scrolls to a custom dropdown without focusing it, which would open its menu', () => {
+    const dropdown = field('Country', { type: 'combobox' });
+    const text = field('City');
+    const focusDropdown = vi.spyOn(dropdown.element, 'focus');
+    const focusText = vi.spyOn(text.element, 'focus');
+    const { shadow } = open([dropdown, text]);
+    shadow.querySelectorAll<HTMLButtonElement>('button[data-go]').forEach(button => button.click());
+    expect(focusDropdown).not.toHaveBeenCalled();
+    expect(focusText).toHaveBeenCalled();
+  });
+
+  it('asks a question, marks a suggestion without choosing it, and resolves with the applicant’s choice', async () => {
+    const { panel, shadow } = open([field('First question')]);
+    shadow.getElementById('btn-toggle-expand')!.click();
+    const answer = panel.ask({ title: 'Which details should Odos use?', choices: [
+      { id: 'primary', label: 'United States', detail: 'Austin, TX' },
+      { id: 'ca', label: 'Canada', detail: 'Toronto, ON', suggested: true }
+    ] });
+    // A question blocks the run: it reopens a minimized panel and replaces the review.
+    expect(shadow.getElementById('panel-content')!.hidden).toBe(false);
+    expect(shadow.querySelector('.field-list')).toBeNull();
+    const choices = [...shadow.querySelectorAll<HTMLElement>('[data-choice]')];
+    expect(choices.map(choice => choice.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['United States Austin, TX', 'Canada Matches this job’s location Toronto, ON']);
+    // A status update while waiting must not replace the question.
+    panel.setStatus({ pageNumber: 1, title: '', message: 'Filling…', working: true });
+    expect(shadow.querySelectorAll('[data-choice]').length).toBe(2);
+
+    shadow.querySelector<HTMLElement>('[data-choice="primary"]')!.click();
+    expect(await answer).toBe('primary');
+    expect(shadow.querySelector('[data-choice]')).toBeNull();
+  });
+
+  it('resolves an unanswered question with null when the panel is closed, and shows which set is in use', async () => {
+    const { panel, shadow } = open([]);
+    const answer = panel.ask({ title: 'Which details?', choices: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+    shadow.getElementById('btn-close-panel')!.click();
+    expect(await answer).toBeNull();
+
+    const onChange = vi.fn();
+    panel.update({ job: {}, filledFields: [], emptyFields: [], onConfirmSubmitted: vi.fn(), profileSet: { label: 'Canada', onChange } });
+    const next = (panel as any).shadow as ShadowRoot;
+    expect(next.querySelector('.set-line')!.textContent).toContain('Filling from: Canada');
+    next.getElementById('btn-change-set')!.click();
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+});

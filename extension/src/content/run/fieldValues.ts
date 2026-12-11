@@ -3,6 +3,12 @@ import { answerTokens, FieldSnapshot, isButtonPressed, parseBooleanAnswer, pillT
 import { normalizeOptionText } from '../../core/dropdownResolver';
 import { readSegmentedDate } from '../../core/dateFields';
 import { readManualControl } from '../adapters/questionInventory';
+import { isElementVisible } from '../../core/dom';
+
+function workdayAttachmentNames(field: FormField): string[] {
+  const entries = field.workdayUpload?.querySelectorAll('[data-automation-id="file-upload-file-name"],[data-automation-id="file-upload-filename"],[data-automation-id="file-upload-item-name"],[data-automation-id="fileName"]');
+  return Array.from(entries || []).filter(el => isElementVisible(el)).map(el => el.textContent?.trim() || '').filter(Boolean);
+}
 
 export interface ManualEdit {
   field: FormField;
@@ -39,8 +45,10 @@ export function readFieldValue(field: FormField): string {
     }
     case 'combobox':
       return readDisplayedValue(el, field.trigger);
-    case 'file':
-      return Array.from((el as HTMLInputElement).files || [], file => file.name).join('; ');
+    case 'file': {
+      const attached = workdayAttachmentNames(field);
+      return (attached.length ? attached : Array.from((el as HTMLInputElement).files || [], file => file.name)).join('; ');
+    }
     default:
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value;
       return (el.textContent || '').trim();
@@ -78,6 +86,8 @@ export function hasPartialAnswer(field: FormField): boolean {
 export function isValidAnswer(field: FormField): boolean {
   const el = field.element;
   if (el.getAttribute('aria-invalid') === 'true') return false;
+  if (field.workdayUpload && Array.from(field.workdayUpload.querySelectorAll('[aria-invalid="true"]')).some(el => isElementVisible(el))) return false;
+  if (field.workdayUpload && workdayAttachmentNames(field).length) return true;
   if (field.groupElements?.some(input => !input.validity.valid || input.getAttribute('aria-invalid') === 'true')) return false;
   if (field.dateParts && Object.values(field.dateParts).some(i => !i.validity.valid || i.getAttribute('aria-invalid') === 'true')) return false;
   if (field.multiple || field.type === 'checkbox_group') {
@@ -89,6 +99,7 @@ export function isValidAnswer(field: FormField): boolean {
 
 export function readFileSignature(field: FormField): string | undefined {
   if (field.type !== 'file') return undefined;
+  if (field.workdayUpload && !(field.element as HTMLInputElement).files?.length && workdayAttachmentNames(field).length) return undefined;
   return JSON.stringify(Array.from((field.element as HTMLInputElement).files || [], file =>
     [file.name, file.type, file.size, file.lastModified]));
 }
@@ -114,7 +125,10 @@ export function acceptCurrentAnswer(field: FormField): boolean {
 export function verifyFieldCommit(field: FormField): boolean {
   const expected = field.matchedValue;
   if (!field.element.isConnected || expected === undefined || !isValidAnswer(field)) return false;
-  if (field.type === 'file') return readFieldValue(field) === expected && (!field.fileSignature || field.fileSignature === readFileSignature(field));
+  if (field.type === 'file') {
+    const signature = readFileSignature(field);
+    return readFieldValue(field) === expected && (!field.fileSignature || !signature || field.fileSignature === signature);
+  }
   if (field.type === 'checkbox') return (field.element as HTMLInputElement).checked === parseBooleanAnswer(expected);
   if (field.multiple || field.type === 'checkbox_group') {
     const current = readChoices(field);

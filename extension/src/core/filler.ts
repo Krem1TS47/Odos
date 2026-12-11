@@ -886,6 +886,13 @@ function isSelectionReflected(
   return false;
 }
 
+/** Workday prompts search a server catalogue; their unfiltered list is a category browser. */
+function isCataloguePrompt(searchInput: HTMLInputElement, popup: Element | null): boolean {
+  return searchInput.matches('[data-automation-id="searchBox"]') ||
+    Boolean(searchInput.closest('[data-automation-id="multiSelectContainer"], [data-automation-id="multiselectInputContainer"]')) ||
+    Boolean(popup?.matches('[data-automation-id="promptOptions"]') || popup?.closest('[data-automation-id="promptOptions"]'));
+}
+
 function fillDatalist(input: HTMLInputElement, desired: string, hintCategory?: string): FillOutcome {
   const listId = input.getAttribute('list');
   const list = listId ? (input.ownerDocument.getElementById(listId) as HTMLDataListElement | null) : null;
@@ -1069,11 +1076,30 @@ async function fillComboboxOnce(opts: ComboboxFillOptions & { matchAgainst?: str
       }
     }
 
+    // The saved wording can filter every row away ("Bachelor of Science" against a list that
+    // offers "Bachelor's Degree"). Clear the query and judge the widget's own full list. Workday
+    // catalogue prompts are excluded: their default browse rows are folders, not answers.
+    const createButton = () => {
+      const button = read.popup ? (read.popup as ParentNode).querySelector<HTMLElement>(CREATE_BUTTON_SELECTOR) : doc.querySelector<HTMLElement>(CREATE_BUTTON_SELECTOR);
+      return button && hasLayout(button) ? button : null;
+    };
+    if (!read.resolution?.selected && pre.typed && searchInput && !createButton() && !isCataloguePrompt(searchInput, read.popup)) {
+      typeIntoSearchInput(searchInput, '');
+      pre.typed = '';
+      const browse = await readOptions({ ...ctxBase, typed: false, baseline: null }, POPUP_OPEN_WAIT_MS);
+      if (import.meta.env.DEV) debug('after clearing the query', { popup: browse.popupStrategy, options: browse.texts.length, selected: browse.resolution?.selected?.candidate.text });
+      if (browse.resolution?.selected || (!read.resolution?.suggestion && browse.resolution?.suggestion)) {
+        read = browse;
+        how = 'browse';
+      }
+      if (!browse.resolution?.selected && pre.search) typeIntoSearchInput(searchInput, pre.search);
+    }
+
     const selected = read.resolution?.selected;
     if (!selected || !selected.candidate.element) {
       // Creatable / "+ Add" fallback inside the owned popup only
-      const addBtn = read.popup ? (read.popup as ParentNode).querySelector<HTMLElement>(CREATE_BUTTON_SELECTOR) : doc.querySelector<HTMLElement>(CREATE_BUTTON_SELECTOR);
-      if (addBtn && hasLayout(addBtn)) {
+      const addBtn = createButton();
+      if (addBtn) {
         assertNotSubmitControl(addBtn, 'fillCombobox:addOptionBtn');
         pointerClick(addBtn);
         const changed = await waitForCondition(() => readDisplayedValue(element, trigger) !== pre.displayed || pillTexts(element, trigger).length > pre.pills.length, SELECTION_VERIFY_MS, 50);

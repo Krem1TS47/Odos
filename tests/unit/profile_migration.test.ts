@@ -49,12 +49,13 @@ describe('Profile v1 -> v2 migration (R8)', () => {
     expect((stillStored!.profile as any).contact.fullName).toBe('Keep Me');
   });
 
-  it('round-trips a v1 record through the repository as v2', async () => {
+  it('round-trips a v1 record through the repository as the current version', async () => {
     const db = new OdosDatabase(`MigrateDB2_${Math.random()}`);
     const repo = new StorageRepository(db);
     await db.profile.put({ key: 'current', profile: v1 as any, updatedAt: new Date().toISOString() });
     const loaded = await repo.getProfile();
-    expect(loaded.schemaVersion).toBe(2);
+    expect(loaded.schemaVersion).toBe(PROFILE_SCHEMA_VERSION);
+    expect(loaded.sets).toEqual([]);
     expect(repo.getProfileLoadStatus().ok).toBe(true);
     expect(repo.getProfileLoadStatus().storedVersion).toBe(1);
   });

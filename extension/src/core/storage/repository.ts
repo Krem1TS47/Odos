@@ -9,7 +9,6 @@ import {
   ProfileSchema,
   DEFAULT_PROFILE,
   StoredAnswer,
-  StoredAnswerSchema,
   AnswerScope,
   AnswerScopeSchema,
   StoredAnswerCategory,
@@ -99,20 +98,6 @@ export interface ProfileLoadStatus {
   storedVersion?: number;
 }
 
-export interface YamlSeed {
-  defaultResumeName?: string;
-  profile: Profile;
-  answers: StoredAnswer[];
-}
-
-interface BundledYamlSeed extends YamlSeed {
-  defaultResume?: { fileName: string; fileType: string; dataBase64: string } | null;
-}
-
-function sameProfileContent(left: Profile, right: Profile): boolean {
-  return JSON.stringify({ ...ProfileSchema.parse(left), resumes: [] }) === JSON.stringify({ ...ProfileSchema.parse(right), resumes: [] });
-}
-
 export class StorageRepository {
   private db: OdosDatabase;
   private profileLoadStatus: ProfileLoadStatus = { ok: true, issue: null };
@@ -155,12 +140,6 @@ export class StorageRepository {
     return ProfileSchema.parse(DEFAULT_PROFILE);
   }
 
-  /** When the stored profile was last written (dashboard save or YAML sync). */
-  async getProfileUpdatedAt(): Promise<string | null> {
-    const record = await this.db.profile.get('current');
-    return record?.updatedAt ?? null;
-  }
-
   async saveProfile(profile: Profile): Promise<void> {
     const validated = ProfileSchema.parse(profile);
     await this.db.profile.put({
@@ -170,82 +149,10 @@ export class StorageRepository {
     });
   }
 
-  /** YAML carries document metadata. Only restore references backed by local file bytes. */
-  private async mergeYamlDocuments(current: Profile, incoming: Profile) {
-    const documents = new Map(current.resumes.map(doc => [doc.id, doc]));
-    const missingDocuments: string[] = [];
-    for (const doc of incoming.resumes) {
-      if (await this.db.resumeBlobs.where('id').equals(doc.id).count()) {
-        documents.set(doc.id, doc);
-      } else {
-        missingDocuments.push(doc.fileName);
-      }
-    }
-    const resumes = [...documents.values()];
-    const preferred = incoming.resumes.find(doc => documents.has(doc.id) && doc.isDefault && (doc.role ?? 'resume') === 'resume');
-    if (preferred) resumes.forEach(doc => { doc.isDefault = doc.id === preferred.id; });
-    return { resumes, missingDocuments };
-  }
-
-  async importYamlConfig(profile: Profile | undefined, answers: StoredAnswer[]): Promise<string[]> {
-    return this.db.transaction('rw', [this.db.profile, this.db.answers, this.db.resumeBlobs], async () => {
-      let missingDocuments: string[] = [];
-      if (profile) {
-        const documents = await this.mergeYamlDocuments(await this.getProfile(), profile);
-        missingDocuments = documents.missingDocuments;
-        await this.saveProfile({ ...profile, resumes: documents.resumes });
-      }
-      await this.db.answers.bulkPut(answers.map(answer => StoredAnswerSchema.parse(answer)));
-      return missingDocuments;
-    });
-  }
-
   /** Dashboard contact/history edits are independent of document uploads in another tab. */
   async saveProfileDetails(profile: Profile): Promise<void> {
     await this.db.transaction('rw', this.db.profile, async () => {
       await this.saveProfile({ ...profile, resumes: (await this.getProfile()).resumes });
-    });
-  }
-
-  async syncFromYamlConfig(config: BundledYamlSeed, force = false, previousSeed?: YamlSeed):
-    Promise<{ updated: boolean; answersCount: number; hasResume: boolean }> {
-    return this.db.transaction('rw', [this.db.profile, this.db.answers, this.db.resumeBlobs], async () => {
-      const current = await this.getProfile();
-      const previous = new Map(previousSeed?.answers.map(answer => [answer.id, StoredAnswerSchema.parse(answer)]));
-      let answersCount = 0;
-      for (const answer of config.answers) {
-        const stored = await this.db.answers.get(answer.id);
-        const oldSeed = previous.get(answer.id);
-        // A missing formerly seeded answer was deleted. An existing answer with
-        // different preferences, text or scope belongs to the applicant.
-        if (force || (!stored && !oldSeed) || (stored && oldSeed && JSON.stringify(StoredAnswerSchema.parse(stored)) === JSON.stringify(oldSeed))) {
-          await this.upsertAnswer(StoredAnswerSchema.parse(answer));
-          answersCount++;
-        }
-      }
-
-      const updated = force || !(await this.getProfileUpdatedAt()) ||
-        Boolean(previousSeed && this.profileLoadStatus.ok && sameProfileContent(current, previousSeed.profile));
-      const profile = ProfileSchema.parse(config.profile);
-      const resumes = updated && (force || !previousSeed) ? (await this.mergeYamlDocuments(current, profile)).resumes : current.resumes;
-      const attachment = config.defaultResume;
-      let hasResume = !!attachment && resumes.some(doc => (doc.role ?? 'resume') === 'resume' && doc.fileName === attachment.fileName);
-      if (updated && attachment && !hasResume && attachment.dataBase64 && (force || attachment.fileName !== previousSeed?.defaultResumeName)) {
-        const saved = profile.resumes.find(doc => (doc.role ?? 'resume') === 'resume' && doc.fileName === attachment.fileName);
-        const data = Uint8Array.from(atob(attachment.dataBase64), ch => ch.charCodeAt(0)).buffer;
-        const id = saved?.id ?? crypto.randomUUID();
-        const isDefault = !resumes.some(doc => (doc.role ?? 'resume') === 'resume' && doc.isDefault);
-        const doc = {
-          id, label: saved?.label ?? attachment.fileName.replace(/\.[^/.]+$/, ''), role: 'resume' as const,
-          fileName: attachment.fileName, fileType: attachment.fileType || 'application/pdf',
-          fileSize: data.byteLength, uploadedAt: saved?.uploadedAt ?? new Date().toISOString(), isDefault
-        };
-        resumes.push(doc);
-        await this.db.resumeBlobs.put({ id, data, fileName: doc.fileName, fileType: doc.fileType });
-        hasResume = true;
-      }
-      if (updated) await this.saveProfile({ ...profile, resumes });
-      return { updated, answersCount, hasResume };
     });
   }
 
@@ -333,6 +240,17 @@ export class StorageRepository {
       }
       application.documentSelections = selections;
       if (role === 'resume') application.resumeId = documentId ?? undefined;
+      await this.db.applications.put(application);
+      return application;
+    });
+  }
+
+  /** Remembers which set of details the applicant chose, so later steps and reruns do not ask again. */
+  async setApplicationProfileSet(applicationId: string, profileSetId: string): Promise<Application> {
+    return this.db.transaction('rw', [this.db.applications], async () => {
+      const application = await this.db.applications.get(applicationId);
+      if (application?.status !== 'prefilled') throw new Error('This application is no longer open for autofill.');
+      application.profileSetId = profileSetId;
       await this.db.applications.put(application);
       return application;
     });
@@ -739,38 +657,6 @@ export function guessAnswerCategory(question: string): StoredAnswerCategory {
   if (/why|motivat|interest|tell us|describe|what excites|cover letter/.test(q)) return 'motivation';
   if (/hear about|start date|availability|notice|salary|relocat|remote|location|travel|hours|schedule|phone type/.test(q)) return 'logistics';
   return 'other';
-}
-
-export interface YamlDriftReport {
-  drifted: boolean;
-  differences: string[];
-}
-
-/**
- * Compares stored data with the bundled config/*.yaml so the dashboard can say when the
- * extension is filling from older data than the files on disk.
- */
-export function compareWithBundled(
-  stored: Profile,
-  storedAnswers: StoredAnswer[],
-  bundled: { profile: Profile; answers: StoredAnswer[]; defaultResume?: { fileName: string } | null }
-): YamlDriftReport {
-  const original = ProfileSchema.parse(stored);
-  const seed = ProfileSchema.parse(bundled.profile);
-  const differences: string[] = [];
-  for (const key of Object.keys(seed.contact) as Array<keyof Profile['contact']>) {
-    if (JSON.stringify(original.contact[key]) !== JSON.stringify(seed.contact[key])) differences.push(`contact.${key}`);
-  }
-  for (const key of ['workAuthorization', 'preferences', 'education', 'experience', 'skills'] as const) {
-    if (JSON.stringify(original[key]) !== JSON.stringify(seed[key])) differences.push(key === 'workAuthorization' ? 'work authorization' : key);
-  }
-  const storedById = new Map(storedAnswers.map(a => [a.id, StoredAnswerSchema.parse(a)]));
-  const missing = bundled.answers.filter(a => JSON.stringify(storedById.get(a.id)) !== JSON.stringify(StoredAnswerSchema.parse(a)));
-  if (missing.length > 0) differences.push(`${missing.length} stored answer(s)`);
-  if (bundled.defaultResume && !stored.resumes.some(r => (r.role ?? 'resume') === 'resume' && r.fileName === bundled.defaultResume!.fileName)) {
-    differences.push('resume');
-  }
-  return { drifted: differences.length > 0, differences };
 }
 
 export const repository = new StorageRepository();

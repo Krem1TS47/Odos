@@ -1,5 +1,5 @@
 import { postingHeadings } from '../../detect/postingHeadings';
-import { hasApplicationConfirmation } from './confirmation';
+import { hasApplicationConfirmation, receiptSelectors } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';
@@ -152,7 +152,7 @@ export class GreenhouseAdapter implements AtsAdapter {
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {
-    return hasApplicationConfirmation(url, doc, '#application_confirmation, .application-confirmation');
+    return hasApplicationConfirmation(url, doc, receiptSelectors.greenhouse);
   }
 
   detectCaptcha(doc: Document): CaptchaDetection {

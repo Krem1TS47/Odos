@@ -9,6 +9,7 @@ import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
 import { CardContent } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
+import { ProfileSetsEditor } from './ProfileSetsEditor';
 
 interface Props {
   profile: Profile;
@@ -364,6 +365,8 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
           </div>
         </CardContent>
       </details>
+
+      <ProfileSetsEditor profile={formData} onChange={setFormData} />
 
       {/* Resumes */}
       <details className="profile-section">

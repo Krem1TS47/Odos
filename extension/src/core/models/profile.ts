@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 /**
+ * Profile schema v3. v2 -> v3 adds `sets` and `primarySetLabel` (country-specific details);
+ * a v2 record needs no rewriting, the new fields take their defaults.
+ *
  * Profile schema v2 (eng review R8).
  *
  * v1 -> v2 adds: contact.pronouns, contact.twitter, contact.address (structured),
@@ -9,7 +12,7 @@ import { z } from 'zod';
  * Old v1 records are migrated on parse by `migrateProfileInput`; nothing is dropped.
  */
 
-export const PROFILE_SCHEMA_VERSION = 2 as const;
+export const PROFILE_SCHEMA_VERSION = 3 as const;
 
 export const AddressSchema = z.object({
   line1: z.string().default(''),
@@ -90,6 +93,26 @@ export const ResumeMetadataSchema = z.object({
   uploadedAt: z.string().default(() => new Date().toISOString())
 });
 
+/**
+ * A named set of details that differ by where the job is: address, phone, work authorization.
+ * `data` is a partial profile laid over the shared one (see core/profileSets.ts). `contact`
+ * values replace the shared ones when filled in; any other section present replaces the shared
+ * section whole. Letting a set carry its own education, experience or documents later means
+ * adding those optional fields here and nothing else.
+ */
+export const ProfileSetSchema = z.object({
+  id: z.string().default(() => crypto.randomUUID()),
+  label: z.string().default(''),
+  data: z.object({
+    contact: z.object({
+      phone: z.string().default(''),
+      location: z.string().default(''),
+      address: AddressSchema.default({})
+    }).default({}),
+    workAuthorization: WorkAuthorizationSchema.default({})
+  }).default({})
+});
+
 const ProfileV2Schema = z.object({
   schemaVersion: z.literal(PROFILE_SCHEMA_VERSION).default(PROFILE_SCHEMA_VERSION),
   contact: ContactInfoSchema.default({}),
@@ -98,14 +121,17 @@ const ProfileV2Schema = z.object({
   education: z.array(EducationItemSchema).default([]),
   experience: z.array(ExperienceItemSchema).default([]),
   skills: z.array(z.string()).default([]),
-  resumes: z.array(ResumeMetadataSchema).default([])
+  resumes: z.array(ResumeMetadataSchema).default([]),
+  /** Name shown for the details above when the applicant also keeps other sets. */
+  primarySetLabel: z.string().default(''),
+  sets: z.array(ProfileSetSchema).default([])
 });
 
 export { parseLocationString } from '../location';
 import { parseLocationString } from '../location';
 
 /**
- * Migrates any older (or partial) profile record to the v2 shape. Pure: never throws
+ * Migrates any older (or partial) profile record to the current shape. Pure: never throws
  * on unknown input shapes; validation happens in the schema afterwards.
  */
 export function migrateProfileInput(raw: unknown): unknown {
@@ -148,6 +174,7 @@ export type Preferences = z.infer<typeof PreferencesSchema>;
 export type EducationItem = z.infer<typeof EducationItemSchema>;
 export type ExperienceItem = z.infer<typeof ExperienceItemSchema>;
 export type ResumeMetadata = z.infer<typeof ResumeMetadataSchema>;
+export type ProfileSet = z.infer<typeof ProfileSetSchema>;
 export type Profile = z.infer<typeof ProfileV2Schema>;
 
 export const DEFAULT_PROFILE: Profile = {
@@ -181,5 +208,7 @@ export const DEFAULT_PROFILE: Profile = {
   education: [],
   experience: [],
   skills: [],
-  resumes: []
+  resumes: [],
+  primarySetLabel: '',
+  sets: []
 };

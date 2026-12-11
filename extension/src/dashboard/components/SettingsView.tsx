@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { repository } from '../../core/storage/repository';
-import { exportProfileToYaml, exportAnswersToYaml } from '../../core/config/yamlExporter';
-import { Trash2, Download, AlertTriangle, FileCode, Layers } from 'lucide-react';
+import { Trash2, Download, AlertTriangle, Layers } from 'lucide-react';
 import { DEFAULT_SETTINGS, OdosSettings, loadSettings, saveSettings } from '../../core/settings';
 import {
   Card,
@@ -15,11 +14,9 @@ import { Input } from '../../components/ui/input';
 
 interface Props {
   onDataReset: () => void;
-  onImport: () => void;
-  onReload: () => void;
 }
 
-export const SettingsView: React.FC<Props> = ({ onDataReset, onImport, onReload }) => {
+export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
   const [settings, setSettings] = useState<OdosSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
@@ -53,30 +50,6 @@ export const SettingsView: React.FC<Props> = ({ onDataReset, onImport, onReload 
     const a = document.createElement('a');
     a.href = url;
     a.download = `odos-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportProfileYaml = async () => {
-    const profile = await repository.getProfile();
-    const yamlContent = exportProfileToYaml(profile);
-    const blob = new Blob([yamlContent], { type: 'text/yaml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'profile.yaml';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportAnswersYaml = async () => {
-    const answers = await repository.listAnswers();
-    const yamlContent = exportAnswersToYaml(answers);
-    const blob = new Blob([yamlContent], { type: 'text/yaml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'answers.yaml';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -127,44 +100,6 @@ export const SettingsView: React.FC<Props> = ({ onDataReset, onImport, onReload 
         </CardContent>
       </Card>
 
-      {/* Configuration files */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold flex items-center gap-2">
-            <FileCode className="h-4 w-4 text-foreground" /> Configuration files
-          </CardTitle>
-          <CardDescription className="text-xs">
-            You can edit your profile, education, experience, and stored answers directly in <code className="font-mono text-foreground font-medium">config/profile.yaml</code> and <code className="font-mono text-foreground font-medium">config/answers.yaml</code> in your code editor.
-            Download updated YAML files below or reload the extension from the repository config.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-wrap gap-2.5">
-            <Button size="sm" onClick={onImport}>Import YAML</Button>
-            <Button size="sm" variant="outline" onClick={onReload}>Reload from YAML</Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleExportProfileYaml}
-              className="gap-1.5 text-xs font-normal"
-            >
-              <Download className="h-3.5 w-3.5" /> Download profile.yaml
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleExportAnswersYaml}
-              className="gap-1.5 text-xs font-normal"
-            >
-              <Download className="h-3.5 w-3.5" /> Download answers.yaml
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* Export Backup */}
       <Card>
         <CardHeader>
@@ -172,7 +107,7 @@ export const SettingsView: React.FC<Props> = ({ onDataReset, onImport, onReload 
             <Download className="h-4 w-4 text-foreground" /> Export Backup
           </CardTitle>
           <CardDescription className="text-xs">
-            Download your complete local Odos database (applications, profiles, questions, and jobs) as a JSON file.
+            Download your profile, saved answers, jobs, and applications as a JSON file.
           </CardDescription>
         </CardHeader>
         <CardContent>

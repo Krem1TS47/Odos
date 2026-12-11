@@ -1,5 +1,5 @@
 import { postingHeadings } from '../../detect/postingHeadings';
-import { hasApplicationConfirmation } from './confirmation';
+import { hasApplicationConfirmation, receiptSelectors } from './confirmation';
 import { inventoryWorkdayQuestions } from './workdayQuestions';
 import { MANUAL_NATIVE_INPUT } from './questionInventory';
 import { AtsAdapter, FormField } from './types';
@@ -10,6 +10,11 @@ import { ownText } from '../../core/fieldMapper';
 
 import { Job } from '../../core/models';
 import { detectPageCaptcha, CaptchaDetection } from '../captcha';
+
+function uploadRoot(input: Element): Element {
+  return input.closest('[data-automation-id^="formField-"], [data-automation-id="file-upload"], [data-automation-id="file-upload-wrapper"]') ||
+    input.closest('fieldset, section') || input.parentElement || input;
+}
 
 export class WorkdayAdapter implements AtsAdapter {
   id = 'workday';
@@ -90,12 +95,14 @@ export class WorkdayAdapter implements AtsAdapter {
     };
   }
 
-  discoverFields(doc: Document): FormField[] {
-    const form =
-      Array.from(doc.querySelectorAll('[data-automation-id="form-page"]')).find(el => isElementVisible(el) && !el.closest('[inert]')) ||
-      Array.from(doc.querySelectorAll('main, form')).find(el => isElementVisible(el)) ||
+  applicationRoot(doc: Document): Element | null {
+    return Array.from(doc.querySelectorAll('[data-automation-id="form-page"]')).find(el => isElementVisible(el) && !el.closest('[inert]')) ||
+      Array.from(doc.querySelectorAll('main, form')).find(el => isElementVisible(el) && !el.closest('[inert]')) ||
       doc.body;
+  }
 
+  discoverFields(doc: Document): FormField[] {
+    const form = this.applicationRoot(doc);
     if (!form) return [];
 
     const WRAPPER_IDS = new Set(['dropdownWidget', 'select-button', 'searchWidget', 'selectWidget', 'multiselectInputContainer', 'multiSelectContainer', 'searchBox']);
@@ -143,7 +150,7 @@ export class WorkdayAdapter implements AtsAdapter {
     const controls = collectControls(form, doc, { includeElement: el => {
       if (el.closest('[inert],:disabled,[aria-disabled="true"]') || el.matches('input[type="password"],' + MANUAL_NATIVE_INPUT)) return false;
       // Workday's upload input may be visually hidden behind a visible upload button.
-      return isElementVisible(el.matches('input[type="file"]') ? el.closest('[data-automation-id^="formField-"]') || el.parentElement : el);
+      return isElementVisible(el.matches('input[type="file"]') ? uploadRoot(el) : el);
     } });
     const seenDateGroups = new Set<Element>();
     const fields: FormField[] = [];
@@ -180,6 +187,10 @@ export class WorkdayAdapter implements AtsAdapter {
         isRequired: (c) => Boolean(wrapper?.matches('[aria-required="true"]') ||
           (wrapper || c.element.closest('label, [role="radiogroup"], fieldset'))?.querySelector('[data-automation-id="requiredStar"], [aria-required="true"]'))
       });
+      if (field.type === 'file') {
+        field.workdayUpload = uploadRoot(el);
+        field.trigger = field.workdayUpload.querySelector<HTMLElement>('button[data-automation-id="file-upload-button"], label[for], button[type="button"]') || undefined;
+      }
       if (wrapper && el.matches('input[data-automation-id^="dateSection"]')) {
         if (seenDateGroups.has(wrapper)) continue;
         const parts: FormField['dateParts'] = {};
@@ -207,7 +218,7 @@ export class WorkdayAdapter implements AtsAdapter {
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {
-    return hasApplicationConfirmation(url, doc, '[data-automation-id="applicationConfirmation"], [data-automation-id="thankYouNotice"]');
+    return hasApplicationConfirmation(url, doc, receiptSelectors.workday);
   }
 
   detectCaptcha(doc: Document): CaptchaDetection {

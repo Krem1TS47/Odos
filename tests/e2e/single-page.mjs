@@ -16,41 +16,68 @@ const lateAnswer = 'North laboratory';
 const existingAnswer = 'My own planning notebook';
 const startDate = '2027-06-07';
 const READY = /^Review your answers and submit when ready\.$/i;
+const workdayUrl = 'https://odosfixture.wd1.myworkdayjobs.com/External/job/Engineer_R100/apply';
+const experience = [
+  { company: 'Example Research', title: 'Data Intern' },
+  { company: 'Example Labs', title: 'Lab Assistant' }
+];
 const providers = [
   { id: 'greenhouse', url: 'https://job-boards.greenhouse.io/odosfixture/jobs/101', question: 'Which programming languages do you use?', answer: 'Python; SQL', committed: ['Python', 'SQL'], name: contact.firstName },
-  { id: 'lever', url: 'https://jobs.lever.co/odosfixture/10000000-0000-4000-8000-000000000002/apply', question: 'Which office would you visit?', answer: 'Boston', committed: ['Boston'], name: contact.fullName },
+  { id: 'lever', url: 'https://jobs.lever.co/odosfixture/10000000-0000-4000-8000-000000000002/apply', receiptUrl: 'https://jobs.lever.co/odosfixture/10000000-0000-4000-8000-000000000002/thanks', question: 'Which office would you visit?', answer: 'Boston', committed: ['Boston'], name: contact.fullName },
   { id: 'ashby', url: 'https://jobs.ashbyhq.com/odosfixture/10000000-0000-4000-8000-000000000003/application', question: 'Can you attend the orientation?', answer: 'Yes', committed: ['Yes'], name: contact.fullName }
 ];
 
 const control = (page, name) => page.locator(`[data-test="${name}"]`);
 
-async function seedApplicant(worker) {
-  const answers = providers.map(({ id, question, answer }) => ({
-    id, questionPatterns: [question], answer, category: 'other', autoFill: true
-  }));
-  answers.push({ id: 'planning', questionPatterns: ['Which planning tool do you prefer?'], answer: 'Profile calendar', category: 'other', autoFill: true });
-  await worker.evaluate(async ({ contact, answers, startDate }) => {
-    const until = Date.now() + 15_000;
-    while (!(await chrome.storage.local.get('odos_sync')).odos_sync) {
-      if (Date.now() > until) throw new Error('Extension installation did not finish');
-      await new Promise(resolve => setTimeout(resolve, 50));
+async function setUpApplicant(context, worker) {
+  const page = await context.newPage();
+  const hub = new URL('dashboard.html', worker.url());
+  const answers = providers.map(({ question, answer }) => ({ question, answer }));
+  answers.push({ question: 'Which planning tool do you prefer?', answer: 'Profile calendar' });
+  try {
+    await page.goto(hub.href + '#profile');
+    const email = page.getByLabel('Email Address');
+    assert.equal(await email.inputValue(), '', 'a fresh install should start with a blank profile');
+    await page.getByLabel('First Name').fill(contact.firstName);
+    await page.getByLabel('Last Name').fill(contact.lastName);
+    await email.fill(contact.email);
+    await page.getByText('Availability & Preferences', { exact: true }).click();
+    await page.getByLabel('Earliest Start / Availability').fill(startDate);
+    await page.getByText('Experience', { exact: true }).click();
+    for (const [index, role] of experience.entries()) {
+      await page.getByRole('button', { name: 'Add Experience' }).click();
+      await page.getByText('Company', { exact: true }).nth(index).locator('..').getByRole('textbox').fill(role.company);
+      await page.getByText('Title', { exact: true }).nth(index).locator('..').getByRole('textbox').fill(role.title);
     }
-    // Replace the bundled candidate before opening any ATS page in this disposable profile.
-    await new Promise((resolve, reject) => {
-      const request = indexedDB.open('OdosDB');
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction(['profile', 'answers'], 'readwrite');
-        tx.objectStore('profile').put({ key: 'current', profile: { contact, preferences: { availability: startDate } }, updatedAt: new Date().toISOString() });
-        const saved = tx.objectStore('answers');
-        saved.clear();
-        for (const answer of answers) saved.put(answer);
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onabort = () => { db.close(); reject(tx.error); };
-      };
-    });
-  }, { contact, answers, startDate });
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await page.getByText('Profile saved successfully').waitFor();
+    await page.getByRole('link', { name: 'Saved answers', exact: true }).click();
+    for (const { question, answer } of answers) {
+      await page.getByRole('button', { name: 'Add Answer' }).click();
+      await page.getByLabel('Question Patterns (one per line)').fill(question);
+      await page.getByLabel('Stored Answer').fill(answer);
+      await page.getByLabel('Auto-fill without requiring manual review').check();
+      await page.getByRole('button', { name: 'Save Answer', exact: true }).click();
+      await page.getByRole('button', { name: 'Edit ' + question }).waitFor();
+    }
+    await page.reload();
+    await page.getByRole('link', { name: 'Profile', exact: true }).click();
+    assert.equal(await email.inputValue(), contact.email);
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    const downloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export All Data (JSON)' }).click();
+    const download = await downloadEvent;
+    assert.match(download.suggestedFilename(), /^odos-backup-.*\.json$/);
+    const backup = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.equal(backup.profile.contact.email, contact.email);
+    assert.equal(backup.answers.length, answers.length);
+    for (const { question, answer } of answers) {
+      assert.ok(backup.answers.some(saved => saved.questionPatterns.includes(question) && saved.answer === answer && saved.autoFill));
+    }
+    console.log('PASS hub: profile and saved answers entered directly in the Hub, then verified through JSON export.');
+  } finally {
+    await page.close();
+  }
 }
 
 /** Read the production panel's closed shadow root without changing extension code. */
@@ -121,7 +148,7 @@ async function waitPanel(cdp, expected, action = 'read') {
 /** Simulate only the employer, using its real controls, provider interaction handlers and
  * native form-submit event (Ashby's fixture uses its standalone SPA submit button). */
 async function installEmployer(page, provider) {
-  await page.evaluate(({ id, email, restoredEmail, lastMomentEmail }) => {
+  await page.evaluate(({ id, receiptUrl, email, restoredEmail, lastMomentEmail }) => {
     const get = name => document.querySelector(`[data-test="${name}"]`);
     const extra = () => {
       const widget = get('extra');
@@ -138,7 +165,13 @@ async function installEmployer(page, provider) {
     const submit = get('submit');
     const capture = event => {
       event.preventDefault();
+      if (state.rejectSubmission) return;
       state.saves.push(read());
+      if (receiptUrl) {
+        sessionStorage.setItem('fixture-submissions', JSON.stringify(state.saves));
+        location.assign(receiptUrl);
+        return;
+      }
       const receipt = document.createElement('h2');
       receipt.textContent = 'Your application has been received';
       document.body.appendChild(receipt);
@@ -183,7 +216,7 @@ async function installEmployer(page, provider) {
         input.replaceWith(replacement);
       }, 180);
     });
-  }, { id: provider.id, email: contact.email, restoredEmail, lastMomentEmail });
+  }, { id: provider.id, receiptUrl: provider.receiptUrl, email: contact.email, restoredEmail, lastMomentEmail });
 }
 
 async function insertQuestion(page, key, question, initialValue = '', inputType) {
@@ -211,10 +244,30 @@ async function insertQuestion(page, key, question, initialValue = '', inputType)
   }, { key, question, initialValue, inputType });
 }
 
+function readRecord(worker, url) {
+  return worker.evaluate(async url => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('OdosDB');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const read = name => new Promise((resolve, reject) => {
+      const request = db.transaction(name).objectStore(name).getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const [jobs, applications] = await Promise.all([read('jobs'), read('applications')]);
+      const job = jobs.find(job => job.url === url);
+      return applications.find(app => app.jobId === job?.id);
+    } finally { db.close(); }
+  }, url);
+}
+
 async function runProvider(context, worker, provider) {
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
-  const saved = () => page.evaluate(() => window.employer.saves);
+  const saved = () => page.evaluate(() => window.employer?.saves ?? JSON.parse(sessionStorage.getItem('fixture-submissions') || '[]'));
   const editedName = 'Applicant edited name';
   const browserErrors = [];
   page.on('pageerror', error => browserErrors.push(error.message));
@@ -296,31 +349,31 @@ async function runProvider(context, worker, provider) {
     assert.equal(await panelAction(cdp, 'recheck'), true);
     await waitPanel(cdp, READY, 'status');
     assert.deepEqual(await saved(), []);
+    const prefilled = await readRecord(worker, provider.url);
+    assert.equal(prefilled?.status, 'prefilled', 'seeing Submit must leave the application prefilled');
+    if (provider.receiptUrl) {
+      await page.evaluate(() => { window.employer.rejectSubmission = true; });
+      await control(page, 'submit').click();
+      assert.equal((await readRecord(worker, provider.url)).status, 'prefilled', 'a submit attempt without a receipt must leave the record prefilled');
+      await page.evaluate(() => { window.employer.rejectSubmission = false; });
+    }
     await control(page, 'submit').click();
+    if (provider.receiptUrl) await page.waitForURL(provider.receiptUrl);
     assert.deepEqual(await saved(), [{
       name: editedName, email: editedEmail, workshop, training: 'true', extra: provider.committed, existing: existingAnswer,
       startDate, late: lateAnswer
     }], `${provider.id}: the corrected application did not reach the employer. ${await panelAction(cdp)}`);
+    if (!provider.receiptUrl) await waitPanel(cdp, /Application recorded/i);
+    let record = await readRecord(worker, provider.url);
+    for (let attempt = 0; record?.status !== 'submitted' && attempt < 60; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      record = await readRecord(worker, provider.url);
+    }
+    assert.equal(record?.id, prefilled.id, 'the receipt must update the original record');
+    assert.equal(record?.status, 'submitted');
+    assert.ok(Object.values(record.submittedAnswers).includes(editedEmail), 'the record must keep answers entered before the redirect');
     if (provider.id === 'greenhouse') {
-      await waitPanel(cdp, /Application recorded/i);
-      const applicationId = await worker.evaluate(async url => {
-        const db = await new Promise((resolve, reject) => {
-          const request = indexedDB.open('OdosDB');
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        const read = (name) => new Promise((resolve, reject) => {
-          const request = db.transaction(name).objectStore(name).getAll();
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        try {
-          const [jobs, applications] = await Promise.all([read('jobs'), read('applications')]);
-          const job = jobs.find(job => job.url === url);
-          return applications.find(app => app.jobId === job?.id && app.status === 'submitted')?.id;
-        } finally { db.close(); }
-      }, provider.url);
-      assert.ok(applicationId, 'a receipt must correspond to a saved submitted application');
+      const applicationId = record.id;
       const checkTarget = async activate => {
         const opened = context.waitForEvent('page');
         await activate();
@@ -348,6 +401,38 @@ async function runProvider(context, worker, provider) {
   }
 }
 
+async function runWorkday(context, worker) {
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  try {
+    await page.goto(workdayUrl);
+    const response = await worker.evaluate(async url => {
+      const [tab] = await chrome.tabs.query({ url });
+      return chrome.tabs.sendMessage(tab.id, { type: 'RUN_ODOS' });
+    }, workdayUrl);
+    assert.equal(response?.success, true, JSON.stringify(response));
+    await waitPanel(cdp, /Resume/);
+    assert.deepEqual(await page.locator('input[name="company"]').evaluateAll(inputs => inputs.map(el => el.value)), experience.map(role => role.company));
+    assert.deepEqual(await page.locator('input[name="jobTitle"]').evaluateAll(inputs => inputs.map(el => el.value)), experience.map(role => role.title));
+    const fileName = 'applicant-resume.pdf';
+    await control(page, 'resume').setInputFiles({ name: fileName, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 fixture') });
+    assert.equal(await panelAction(cdp, 'recheck'), true);
+    await waitPanel(cdp, /Ready to submit/);
+    const before = await readRecord(worker, workdayUrl);
+    assert.equal(before?.status, 'prefilled');
+    await control(page, 'submit').click();
+    await waitPanel(cdp, /Application recorded/);
+    const after = await readRecord(worker, workdayUrl);
+    assert.equal(after?.id, before.id);
+    assert.equal(after?.status, 'submitted');
+    assert.ok(Object.values(after.submittedAnswers).includes(fileName), 'the uploaded file should be recorded even after the picker resets');
+    for (const role of experience) assert.ok(Object.values(after.submittedAnswers).includes(role.company));
+    console.log('PASS workday: optional experience rows autofilled and the applicant’s upload survived Continue and submission.');
+  } finally {
+    await page.close();
+  }
+}
+
 const temp = await mkdtemp(path.join(tmpdir(), 'odos-single-page-'));
 let browser;
 try {
@@ -356,6 +441,60 @@ try {
   const fixtures = new Map(await Promise.all(providers.map(async provider => [
     provider.url, await readFile(path.join(root, 'tests/fixtures', provider.id, 'review.html'), 'utf8')
   ])));
+  for (const provider of providers) {
+    if (provider.receiptUrl) fixtures.set(provider.receiptUrl, '<h1>Thank you for applying</h1>');
+  }
+  fixtures.set(workdayUrl, `
+    <h1 data-automation-id="jobTitle">Engineer</h1>
+    <main data-automation-id="form-page">
+      <h2 data-automation-id="progressBarActiveStep">My Experience</h2>
+      <section data-automation-id="workExperienceSection" hidden><button type="button" data-automation-id="Add">Add</button></section>
+      <section id="experience">
+        <h3>Work Experience (optional)</h3>
+        <button type="button" id="add-experience">Add</button>
+      </section>
+      <div data-automation-id="formField-resume" aria-required="true">
+        <label for="resume">Resume</label>
+        <input id="resume" data-test="resume" data-automation-id="file-upload-input-ref" type="file" required hidden>
+        <div data-automation-id="file-upload-progress" hidden>Uploading</div>
+        <span data-automation-id="file-upload-file-name" hidden></span>
+      </div>
+    </main>
+    <button type="button" data-automation-id="pageFooterNextButton" data-test="submit">Save and Continue</button>
+    <h2 data-automation-id="applicationConfirmation" hidden>Confirmation</h2>
+    <script>
+      const add = document.getElementById('add-experience');
+      let rows = 0;
+      add.addEventListener('click', () => {
+        add.insertAdjacentHTML('beforebegin', '<div data-automation-id="work-experience-item-' + (++rows) + '">' +
+          '<label>Company<input name="company" required></label><label>Job Title<input name="jobTitle" required></label></div>');
+      });
+      const picker = document.getElementById('resume');
+      const progress = document.querySelector('[data-automation-id="file-upload-progress"]');
+      const filename = document.querySelector('[data-automation-id="file-upload-file-name"]');
+      picker.addEventListener('change', () => {
+        const name = picker.files[0].name;
+        const replacement = picker.cloneNode();
+        replacement.value = '';
+        picker.replaceWith(replacement);
+        progress.hidden = false;
+        setTimeout(() => {
+          filename.textContent = name;
+          filename.hidden = false;
+          progress.hidden = true;
+        }, 550);
+      });
+      const footer = document.querySelector('[data-automation-id="pageFooterNextButton"]');
+      footer.addEventListener('click', () => {
+        if (footer.textContent === 'Submit') {
+          document.querySelector('[data-automation-id="applicationConfirmation"]').hidden = false;
+        } else if (!filename.hidden && rows === 2) {
+          document.querySelector('main').innerHTML = '<h2 data-automation-id="progressBarActiveStep">Review</h2>';
+          footer.textContent = 'Submit';
+        }
+      });
+    </script>
+  `);
   browser = await chromium.launchPersistentContext(path.join(temp, 'profile'), {
     channel: 'chromium', headless: true, viewport: { width: 1440, height: 1024 },
     args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext,
@@ -368,8 +507,9 @@ try {
       route.fulfill({ contentType: 'text/html', body: html }) : route.abort();
   });
   const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker', { timeout: 15_000 });
-  await seedApplicant(worker);
+  await setUpApplicant(browser, worker);
   for (const provider of providers) await runProvider(browser, worker, provider);
+  await runWorkday(browser, worker);
 } finally {
   await browser?.close();
   await rm(temp, { recursive: true, force: true });

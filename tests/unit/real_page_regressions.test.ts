@@ -9,7 +9,6 @@ import { resolveOption } from '../../extension/src/core/dropdownResolver';
 import { mapElementToCanonical } from '../../extension/src/core/fieldMapper';
 import { fillButtonGroup, alternateQueries } from '../../extension/src/core/filler';
 import { looksLikeApplicationForm } from '../../extension/src/content/run/frameGate';
-import { compareWithBundled } from '../../extension/src/core/storage/repository';
 import { ReviewPanelController } from '../../extension/src/content/ui/panel';
 import { FormField } from '../../extension/src/content/adapters/types';
 
@@ -138,17 +137,6 @@ describe('Combobox query fallbacks', () => {
   it('derives shorter queries for long school names', () => {
     expect(alternateQueries('The University of British Columbia')).toContain('University of British Columbia');
     expect(alternateQueries('University of British Columbia (Vancouver)')[0]).toBe('University of British Columbia');
-  });
-});
-
-describe('Config drift', () => {
-  it('reports when stored data differs from the bundled YAML', () => {
-    const bundled = { profile, answers, defaultResume: { fileName: 'r.pdf' } };
-    const stale = ProfileSchema.parse({ ...profile, contact: { ...profile.contact, email: 'old@example.com' }, education: [] });
-    const report = compareWithBundled(stale, answers.slice(0, 1), bundled as any);
-    expect(report.drifted).toBe(true);
-    expect(report.differences).toEqual(expect.arrayContaining(['contact.email', 'education', '2 stored answer(s)', 'resume']));
-    expect(compareWithBundled({ ...profile, resumes: [{ id: 'r', label: 'r', fileName: 'r.pdf', fileType: 'application/pdf', fileSize: 1, isDefault: true, uploadedAt: 'x' }] }, answers, bundled as any).drifted).toBe(false);
   });
 });
 

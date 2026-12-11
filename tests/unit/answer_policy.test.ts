@@ -1,5 +1,4 @@
 import Dexie from 'dexie';
-import { parseProfileYaml } from '../../extension/src/core/config/yamlConfigLoader';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeAutofill } from '../../extension/src/content/autofillEngine';
 import { WorkdayAdapter } from '../../extension/src/content/adapters/workday';
@@ -202,12 +201,10 @@ describe('Sponsorship in previously installed databases', () => {
     return (field.element as HTMLSelectElement).value;
   }
 
-  it('clears only the historical default, preserves edits through automatic sync, and keeps No after reconfirmation and reopen', async () => {
+  it('clears only the historical default and keeps No after reconfirmation and reopen', async () => {
     const { previous, db, repo } = await openLegacy(false);
     const expected = { ...previous, workAuthorization: { ...previous.workAuthorization, requiresSponsorship: null } };
     expect(await db.profile.get('current')).toEqual({ key: 'current', profile: expected, updatedAt });
-    const oldSeed = { profile: ProfileSchema.parse(previous), answers: [] };
-    await repo.syncFromYamlConfig(oldSeed, false, oldSeed);
     expect(await answerInForm(repo)).toBe('');
     const edited = await repo.getProfile();
     edited.workAuthorization.requiresSponsorship = false;
@@ -226,7 +223,7 @@ describe('Sponsorship in previously installed databases', () => {
     } finally { await db.delete(); }
   });
 
-  it('honors an explicitly approved answer in the saved bank and a new YAML No', async () => {
+  it('honors an explicitly approved answer in the saved bank and a No saved in the profile', async () => {
     const accepted = makeAnswer(question, 'Yes', true);
     const { db, repo } = await openLegacy(false, [accepted]);
     try {
@@ -234,9 +231,34 @@ describe('Sponsorship in previously installed databases', () => {
       expect(await repo.listAnswers()).toEqual([accepted]);
       expect(await answerInForm(repo)).toBe('Yes');
       await repo.deleteAnswer(accepted.id);
-      const { profile: imported } = parseProfileYaml('work_authorization:\n  requires_sponsorship: false\n');
-      await repo.importYamlConfig(imported, []);
+      const edited = await repo.getProfile();
+      edited.workAuthorization.requiresSponsorship = false;
+      await repo.saveProfileDetails(edited);
       expect(await answerInForm(repo)).toBe('No');
     } finally { await db.delete(); }
+  });
+});
+
+describe('default scope for a remembered answer', () => {
+  const context: AnswerContext = { employer: 'Acme', applicationId: 'app-1' };
+
+  it.each([
+    'What is your gender identity?',
+    'Are you a protected veteran?',
+    'Do you have a disability?',
+    'Are you at least 18 years of age?',
+    'How did you hear about this job?',
+    'LinkedIn Profile'
+  ])('reuses a personal fact on every application: %s', (question) => {
+    expect(scopeForQuestion(question, context)).toBeUndefined();
+  });
+
+  it.each([
+    'Are you legally authorized to work in the United States?',
+    'Will you require visa sponsorship?',
+    'Why do you want to work here?',
+    'What are your salary expectations?'
+  ])('keeps a situational answer with its application: %s', (question) => {
+    expect(scopeForQuestion(question, context)).toEqual({ kind: 'application', key: 'app-1' });
   });
 });

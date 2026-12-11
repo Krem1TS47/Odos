@@ -4,6 +4,7 @@ import { executeAutofill, fillFieldWithValue } from '../../extension/src/content
 import { acceptCurrentAnswer, hasAnswer, readFieldValue, verifyFieldCommit } from '../../extension/src/content/run/fieldValues';
 import { DEFAULT_PROFILE } from '../../extension/src/core/models';
 import { fillFileInput } from '../../extension/src/core/filler';
+import { checkBeforeNext, fillCurrentPage } from '../../extension/src/content/run/pageFill';
 
 const adapter = new WorkdayAdapter();
 const payload = { adapterId: 'workday', answers: [], profile: {
@@ -72,5 +73,28 @@ describe('committed values and write ownership', () => {
     expect(acceptCurrentAnswer(field)).toBe(true);
     el.value = '';
     expect(verifyFieldCommit(field)).toBe(false);
+  });
+
+  it('rechecks a Workday attachment after the optional upload was left blank and the picker was replaced', async () => {
+    document.body.innerHTML = `<main data-automation-id="form-page">
+      <div data-automation-id="formField-resume">
+        <label for="resume">Résumé</label><input id="resume" type="file" hidden>
+        <span data-automation-id="file-upload-file-name" hidden>Manual résumé.pdf</span>
+      </div></main>`;
+    const input = { adapter, ...payload, resumeFile: null };
+    const page = await fillCurrentPage(input);
+    const [field] = page.fields;
+    Object.assign(field, { status: 'verified', source: 'manual', statusReason: 'left_blank', matchedValue: '' });
+    const picker = document.querySelector('input')!;
+    picker.replaceWith(picker.cloneNode());
+    const attachment = document.querySelector<HTMLElement>('[data-automation-id="file-upload-file-name"]')!;
+    attachment.hidden = false;
+    checkBeforeNext(page, input);
+    expect(page.emptyFields).toHaveLength(0);
+    expect(field).toMatchObject({ status: 'verified', statusReason: 'manual_answer_confirmed', matchedValue: 'Manual résumé.pdf' });
+
+    attachment.hidden = true;
+    checkBeforeNext(page, input);
+    expect(field.statusReason).toBe('value_not_retained');
   });
 });

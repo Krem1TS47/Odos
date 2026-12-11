@@ -22,40 +22,19 @@ Odos is a Manifest V3 Chrome extension that fills job applications from your own
 
 ## 1. How Odos gets its data (read this first)
 
-Odos fills from data **stored inside the extension** (IndexedDB), not from the YAML files directly.
+Edit your information in the Application Hub under **Profile** and **Saved answers**. Odos uses the data saved in this Chrome profile on the next autofill run. Rebuilds and extension updates leave it in place.
 
-```
-config/profile.yaml ─┐
-config/answers.yaml ─┼─ npm run build ─► bundled into extension/dist ─► copied into the
-config/resumes/*.pdf ┘                                                   extension's database
-                                                                          on install / reload
-                                                                                 │
-                                         Dashboard edits and answers ────────────┤
-                                         learned on pages                        ▼
-                                                                         what Odos fills from
-```
+For a copy of your profile, saved answers, jobs, and applications, use **Settings → Export All Data (JSON)**. Keep separate copies of your uploaded documents.
 
-Rules for that copy:
+### Where to enter common answers
 
-- **First install:** profile, answers and resume are copied from the bundle.
-- **Later builds:** after you rebuild and reload the extension, the profile is re-copied **only if you have not edited it in the dashboard since the last sync**. Bundled answers are always updated (by their `ans_N` id); answers you taught Odos on pages are never touched.
-- **When they differ:** the dashboard lists the differences on **Profile**, **Saved answers** and **Settings**, with a **Reload from YAML** button. That button overwrites the stored profile with the YAML version (uploaded resumes are kept).
-
-If Odos fills old or missing values, this is the first thing to check.
-
-### What to put in the YAML
-
-Odos can only fill what it knows. Fields commonly left blank because the data is missing:
-
-| Question on forms | Where Odos reads it | Add it to |
-|---|---|---|
-| Gender, race, veteran, disability | Stored answers (category `demographic`) | `config/answers.yaml` |
-| Street address, postal code | Profile address | Dashboard → Profile → Address |
-| Earliest start date, notice period, years of experience, salary, relocation | Profile preferences | Dashboard → Profile → Availability & Preferences |
-| Pronouns, Twitter/X | Profile contact | Dashboard → Profile → Contact |
-| Custom screening questions | Stored answers | `config/answers.yaml`, or teach Odos on the page (section 5) |
-
-In `config/answers.yaml`, write several phrasings per question under `patterns`. Matching is by meaning-carrying words, so "How did you hear about this job?" also matches "How did you hear about us?", but a one-word pattern such as `Race` only matches short labels. Answers with `answer: ""` are ignored.
+| Question on forms | Add it to |
+|---|---|
+| Gender, race, veteran, disability | Saved answers (category `demographic`) |
+| Street address, postal code | Profile → Address |
+| Earliest start date, notice period, years of experience, salary, relocation | Profile → Availability & Preferences |
+| Pronouns, Twitter/X | Profile → Contact |
+| Custom screening questions | Saved answers, or save one from the review panel (section 5) |
 
 ---
 
@@ -84,10 +63,6 @@ npm install
 
 Windows (PowerShell): ask IT for the proxy root certificate (`.pem` or `.cer`), then `npm config set cafile C:\path\to\root.pem`.
 
-### Fill in your data
-
-Edit `config/profile.yaml` and `config/answers.yaml`, and put your resume at the path named in `profile.yaml` (default `config/resumes/<name>.pdf`).
-
 ### Build
 
 ```bash
@@ -104,18 +79,17 @@ The build prints a **build id** such as `Build id: 20261103-1530`. The extension
    - macOS: `/Users/<you>/ben/Odos/extension/dist`
    - Windows: `C:\Users\<you>\...\Odos\extension\dist`
 4. Check the Odos card: its version reads `2.0.0 (build <id>)` and the id matches the one your build printed.
-5. Pin the Odos icon to the toolbar.
+5. Pin the Odos icon to the toolbar. Open the Application Hub to enter your profile and saved answers. Upload your résumé in Profile.
 
 ---
 
-## 3. The update loop: after every code or config change
+## 3. Updating the extension after a code change
 
-Refreshing the extension alone is **not** enough. Do all four steps, in order:
+Save profile and answer changes directly in the Application Hub. For changes to extension code, follow these steps:
 
 1. **Rebuild:** `npm run build`. Chrome runs what is in `extension/dist`, which only changes when you build.
 2. **Reload the extension:** on `chrome://extensions`, click the circular arrow on the Odos card. Confirm the build id in the version matches the build you just ran.
 3. **Reload the application tab** (Cmd/Ctrl+R). Tabs opened before the reload keep running the old content script, or none at all.
-4. **If you changed YAML:** open **Dashboard → Settings → Configuration files** and select **Reload from YAML** to use the updated files.
 
 Open **Review tools** in the review panel to see its `build <id>`. If it shows a different id than your last build, Chrome is running old code.
 
@@ -127,7 +101,7 @@ Open **Review tools** in the review panel to see its `build <id>`. If it shows a
 2. Open the Odos toolbar popup, check the role and employer, and select **Fill application**. The keyboard shortcut is **Alt+Shift+O**.
 3. Odos scans the active step, preserves existing answers, fills known fields and checks for questions revealed by those answers.
 4. The on-page panel lists changed answers and unfamiliar questions first. Select **Go to question** to focus the employer’s field. On supported fields, expand **Answer in Odos** to fill or remember an answer. Expand **View verified answers** to inspect answers already checked.
-5. Review the form and submit it yourself. Odos recognizes most confirmation pages. To record a submission manually, select **Already submitted? Record it** in the panel or under **Review tools**. The saved receipt offers **View application**.
+5. Review the form and use the employer’s **Submit** button. Odos updates your application to **Submitted** when it recognizes the employer’s confirmation, including after a same-site redirect. If the status stays at **Prefilled**, you can record the submission using **Already submitted? Record it** in the panel or update it in the dashboard.
 
 When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. Select **View application** in the marker or popup to open the matching record, including a manually logged applied link. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
 
@@ -177,13 +151,13 @@ Saved answers appear in **Dashboard → Saved answers**, where you can edit thei
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Nothing changes after editing code | Not rebuilt, or tab not reloaded | Section 3, all four steps |
-| Old name, email, school or job filled | Stored profile older than YAML | Dashboard → Settings → Configuration files → **Reload from YAML** |
+| Nothing changes after editing code | Not rebuilt, or tab not reloaded | Section 3 |
+| Old name, email, school or job filled | Older details in the Application Hub | Update and save your details under **Profile**, then start a new autofill run |
 | Resume never attached | Resume not in the stored profile, or the site is Workday | Check Dashboard → Profile → Resumes. Workday uploads must be done by hand (Workday breaks on scripted uploads) |
 | "No application form found in this tab" | You are on the job description, or the form has not loaded | Open the application page, wait for it to load, run again |
 | "Odos cannot run on this page" | A browser-protected page | Use a normal tab |
 | Panel shows a build id that is not your latest | Chrome loaded a different folder or an old build | `chrome://extensions` → Odos → **Details** → check the source path, then section 3 |
-| Gender, address, start date, salary left blank | No data for them | Section 1, "What to put in the YAML" |
+| Gender, address, start date, salary left blank | No data for them | Section 1, "Where to enter common answers" |
 | A dropdown shows "to check" | The widget ignored the scripted click | Pick the option by hand. Then send diagnostics (section 7) |
 | A custom question is left blank | No stored answer close enough | Answer it once on the page and click ✓ |
 | Answer typed into the wrong field | Bug | Copy diagnostics (section 7) and report it |
@@ -244,10 +218,8 @@ npm test            # unit tests (vitest + jsdom), including behavioural simulat
 npx playwright install chromium  # once, for the application browser tests
 npm run test:e2e:applications     # build and test Greenhouse, Lever and Ashby in Chromium with local employer fixtures
 npm run build       # writes extension/dist and prints the build id
-npm run scan -- <saved.html> [url]   # dry-run Odos on a saved real page
+npm run scan -- <saved.html> [url] [backup.json]  # dry-run on a saved page
 ```
-
-`npm run build` rewrites `extension/src/core/config/bundledConfig.json` (it contains your profile and resume). Do not commit it with personal data.
 
 Where things live:
 

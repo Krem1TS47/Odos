@@ -42,4 +42,42 @@
 **Priority:** P2
 **Depends on:** Eng review tasks R1-R15 implemented; an unpacked build
 
+## Agentic assistant (deferred at CEO review, 2026-12-11)
+
+### Notes that steer answers
+
+**What:** A Notes section in the dashboard (general and per company) whose instructions shape what Odos proposes, such as "use bullet points for this company".
+
+**Why:** The design document lists it as a differentiator. Free-text instructions need a model that writes text to act on them; without one the box would do nothing.
+
+**Context:** Deferred by the user (D3). Per-application notes exist (`extension/src/core/models/jobs.ts`) but nothing reads them during a fill. Once model-written answers exist, notes become extra input to the proposal shown on each card; no new UI is needed beyond the editor.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** Interactive fill cards shipped; model-written answers (hosted LLM provider item above)
+
+### Learning by platform and by job type
+
+**What:** Two more saved-answer scopes beside global, employer and application: the ATS platform, and a role family (software, marketing).
+
+**Why:** The design document wants answers to differ by platform and job type. A wrong job-type guess would fill the wrong saved answer, so it needs a reliable classifier or an explicit choice by the applicant.
+
+**Context:** Deferred by the user (D4). Scopes live in `extension/src/core/models/answers.ts`; employer learning already works. Start by checking, from the card decision counts in diagnostics, whether edits actually cluster by role family before building it.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** Interactive fill cards and decision counts in diagnostics
+
+### Model-written answers for open questions
+
+**What:** Draft answers for essay questions ("Why this company?") shown as a proposal card to approve or edit.
+
+**Why:** Essay questions take the most time and arrive as empty cards in the first interactive version.
+
+**Context:** Deferred by the user (D5). Uses the hosted LLM provider item above (user key, opt-in) or the on-device model if its writing quality proves adequate. The proposal card already carries a source, so a model draft is a new source, not new UI.
+
+**Effort:** L
+**Priority:** P3
+**Depends on:** Hosted LLM provider item; interactive fill cards
+
 ## Completed

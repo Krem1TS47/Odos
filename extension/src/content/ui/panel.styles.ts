@@ -58,6 +58,10 @@ export const PANEL_CSS = theme + `
   progress::-webkit-progress-bar { background: #e9e3e9; }
   progress::-webkit-progress-value { background: var(--odos-plum); }
   progress::-moz-progress-bar { background: var(--odos-plum); }
+  progress:indeterminate { background: linear-gradient(90deg, #e9e3e9 0 35%, var(--odos-plum) 35% 65%, #e9e3e9 65%) 0 0 / 300% 100%; animation: odos-working 1.4s linear infinite; }
+  progress:indeterminate::-webkit-progress-bar { background: transparent; }
+  @keyframes odos-working { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { progress:indeterminate { animation: none; } }
   .review-count, .page-status-msg, .tool-meta, .field-meta, .field-info { font-size: 12px; color: var(--odos-muted); }
   .field-list { padding: 0; list-style: none; }
   .field-item { min-inline-size: 0; padding-block: 14px; border-block-end: 1px solid var(--odos-rule); }
@@ -73,6 +77,11 @@ export const PANEL_CSS = theme + `
   .answer-comparison dd, .verified-value, .learn-a, .offer-a { white-space: pre-wrap; }
   .question-actions, .tools-actions, .fill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   .question-actions { margin-block-start: 5px; }
+  .choice-list { list-style: none; padding: 0; display: grid; gap: 8px; margin-top: 14px; }
+  .choice-btn { width: 100%; display: grid; gap: 2px; text-align: start; padding: 10px 12px; border: 1px solid var(--odos-rule); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  .choice-btn:hover, .choice-btn:focus-visible { border-color: var(--odos-rail); }
+  .choice-hint { font-size: 11px; font-weight: 400; color: var(--odos-muted); margin-inline-start: 6px; }
+  .set-line .text-btn { margin-inline-start: 6px; }
   .text-btn { min-height: 28px; border: 0; background: transparent; color: var(--odos-muted); padding: 2px 0; text-align: start; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
   .go-btn { color: var(--odos-plum); font-weight: 650; text-decoration: none; }
   .answer-editor { margin-block-start: 2px; }

@@ -225,6 +225,30 @@ describe('react-select behavioural simulation', () => {
     expect(rs.selected()).toBe('');
   });
 
+  it('browses the full list when the saved wording filters every option away', async () => {
+    const rs = makeReactSelect(document, 'degree--0', 'Degree', ['High School', "Associate's Degree", "Bachelor's Degree", "Master's Degree", 'Doctorate']);
+    const outcome = await fillCombobox({ element: rs.input, desired: 'Bachelor of Science', hintCategory: 'degree', trigger: rs.control });
+    expect(outcome.status).toBe('verified');
+    expect(rs.selected()).toBe("Bachelor's Degree");
+    expect(rs.input.value).toBe('');
+    expect(document.querySelector('.select__menu')).toBeNull();
+  });
+
+  it('matches a state abbreviation to the full name in a searchable list', async () => {
+    const rs = makeReactSelect(document, 'state', 'State', ['Arkansas', 'California', 'Kansas', 'Nevada', 'West Virginia', 'Virginia']);
+    const outcome = await fillCombobox({ element: rs.input, desired: 'VA', hintCategory: 'region', trigger: rs.control });
+    expect(outcome.status).toBe('verified');
+    expect(rs.selected()).toBe('Virginia');
+  });
+
+  it('fills the degree through the engine from the profile education row', async () => {
+    const rs = makeReactSelect(document, 'degree', 'Degree', ["Associate's Degree", "Bachelor's Degree", "Master's Degree"]);
+    const fields = collectControls(document, document).map((c, i) => describeControl(c, i, document, { idPrefix: 'gh' }));
+    const r = await executeAutofill(fields, { profile, answers: [] });
+    expect(r.filledFields[0]?.status).toBe('verified');
+    expect(rs.selected()).toBe("Bachelor's Degree");
+  });
+
   it('end to end through the classifier and engine on a Greenhouse-style form', async () => {
     const rs = makeReactSelect(document, 'question_1', 'Are you legally authorized to work in the United States?', ['Yes', 'No']);
     const fields = collectControls(document, document).map((c, i) => describeControl(c, i, document, { idPrefix: 'gh' }));

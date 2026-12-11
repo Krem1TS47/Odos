@@ -1,5 +1,6 @@
 import { FormField } from '../adapters/types';
-import { Job, Application, ResumeMetadata } from '../../core/models';
+import type { Job, Application, Profile, ResumeMetadata } from '../../core/models';
+import { profileSetChoices, suggestedSetId } from '../../core/profileSets';
 import { CaptchaDetection } from '../captcha';
 import { detectAts, type DetectionResult } from '../../detect';
 import { FillOutcome } from '../../core/filler';
@@ -58,6 +59,8 @@ export interface ReviewPanelOptions {
   pageStatus?: PageStatus;
   /** Resume a multi-page run after the user fixed the current page. */
   onContinue?: () => void;
+  /** The set of country-specific details this application is filled from. */
+  profileSet?: { label: string; onChange?: () => void };
   /** The user dismissed the panel (also cancels a run in progress). */
   onClose?: () => void;
 }
@@ -71,6 +74,13 @@ function escapeHtml(text: string | undefined | null): string {
     .replace(/'/g, '&#39;');
 }
 
+/** A question Odos needs answered before it can go on, such as which details to fill from. */
+export interface PanelQuestion {
+  title: string;
+  message?: string;
+  choices: Array<{ id: string; label: string; detail?: string; suggested?: boolean }>;
+}
+
 export class ReviewPanelController {
   private host: HTMLElement | null = null;
   private shadow: ShadowRoot | null = null;
@@ -80,6 +90,7 @@ export class ReviewPanelController {
   private readonly fieldKeys = new WeakMap<FormField, number>();
   private nextFieldKey = 0;
   private searchQuery: string = '';
+  private question: (PanelQuestion & { resolve: (id: string | null) => void }) | null = null;
   private proposals: Array<{ field: FormField; value: string; state: 'pending' | 'saved' | 'dismissed' }> = [];
 
   static reportFields(fields: FormField[], adapterId: string, log = false): string {
@@ -88,14 +99,91 @@ export class ReviewPanelController {
     return diagnosticsToText(report);
   }
 
+  /** The "which details?" question for an applicant who keeps more than one set, else null. */
+  static profileSetQuestion(profile: Profile, job: Partial<Job>): PanelQuestion | null {
+    const choices = profileSetChoices(profile);
+    if (choices.length < 2) return null;
+    const suggested = suggestedSetId(choices, job.location);
+    return {
+      title: 'Which details should Odos use?',
+      message: [job.title, job.location].filter(Boolean).join(' · '),
+      choices: choices.map(choice => ({ ...choice, suggested: choice.id === suggested }))
+    };
+  }
+
   constructor(options: ReviewPanelOptions) {
-    this.options = {
+    this.options = this.withDefaults(options);
+  }
+
+  private withDefaults(options: ReviewPanelOptions): ReviewPanelOptions {
+    return {
       ...options,
       emptyFields: options.failedFields?.length
         ? [...new Set([...options.emptyFields, ...options.failedFields])].filter(field => !options.filledFields.includes(field))
         : options.emptyFields,
-      detection: options.detection ?? detectAts(window.location.href, document)
+      detection: options.detection ?? this.options?.detection ?? detectAts(window.location.href, document)
     };
+  }
+
+  /**
+   * Shows another page's review in the panel that is already open. One panel lives for the whole
+   * run: a minimized panel stays minimized and nothing is torn down between steps.
+   */
+  update(options: ReviewPanelOptions): void {
+    this.options = this.withDefaults(options);
+    this.proposals = [];
+    if (!this.host) this.render();
+    else this.updateUI();
+  }
+
+  /**
+   * Asks the applicant to pick one of the choices and waits for the answer. Nothing is chosen
+   * for them: a suggestion is only marked. Resolves null when the panel is closed instead.
+   */
+  ask(question: PanelQuestion): Promise<string | null> {
+    this.question?.resolve(null);
+    return new Promise(resolve => {
+      this.question = { ...question, resolve };
+      // A question blocks the run, so it must not wait unseen behind a minimized panel.
+      this.isExpanded = true;
+      if (!this.host) this.render();
+      else this.updateUI();
+    });
+  }
+
+  private showQuestion(): void {
+    const { title, message, choices } = this.question!;
+    this.shadow!.innerHTML = `
+      <style>${PANEL_CSS}</style>
+      <aside class="odos-panel" aria-label="Odos application review">
+        <header class="odos-header">
+          <span class="odos-wordmark">Odos</span>
+          <span class="panel-context" data-step="Before filling" data-summary="${escapeHtml(title)}">Before filling</span>
+          <div class="header-actions">
+            <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
+            <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Close review and stop Odos" title="Close review and stop Odos">&times;</button>
+          </div>
+        </header>
+        <div id="panel-content">
+          <div class="odos-body">
+            <h2 id="review-heading" tabindex="-1">${escapeHtml(title)}</h2>
+            ${message ? `<p class="review-count">${escapeHtml(message)}</p>` : ''}
+            <ul class="choice-list" aria-labelledby="review-heading">${choices.map(choice => `
+              <li><button type="button" class="choice-btn" data-choice="${escapeHtml(choice.id)}">
+                <span class="field-title">${escapeHtml(choice.label)}${choice.suggested ? ' <span class="choice-hint">Matches this job’s location</span>' : ''}</span>
+                ${choice.detail ? `<span class="verified-value">${escapeHtml(choice.detail)}</span>` : ''}
+              </button></li>`).join('')}</ul>
+          </div>
+        </div>
+      </aside>`;
+    this.bindHeader();
+    this.shadow!.querySelectorAll<HTMLElement>('[data-choice]').forEach(button => button.addEventListener('click', () => {
+      const answer = this.question;
+      this.question = null;
+      // The run shows what it does next; until then the choices must not stay clickable.
+      this.showWorking({ pageNumber: this.options.pageStatus?.pageNumber ?? 1, title: this.options.pageStatus?.title ?? '', message: 'Starting…', working: true });
+      answer?.resolve(button.dataset.choice!);
+    }));
   }
 
   render(): void {
@@ -179,12 +267,16 @@ export class ReviewPanelController {
 
   private updateUI(): void {
     if (!this.shadow || this.receiptVisible) return;
+    // A single-page application can replace the whole body between steps.
+    if (this.host && !this.host.isConnected && document.body) document.body.appendChild(this.host);
+    if (this.question) return this.showQuestion();
+    if (this.options.pageStatus?.working) return this.showWorking(this.options.pageStatus);
     const restore = this.rememberView();
-    const { job, atsName, detection, filledFields, emptyFields, captcha, pageStatus } = this.options;
+    const { job, atsName, detection, filledFields, emptyFields, captcha, pageStatus, profileSet } = this.options;
     const verified = filledFields.filter(field => field.status !== 'unverified');
     const total = filledFields.length + emptyFields.length;
     const reviewCount = total - verified.length;
-    const heading = pageStatus?.working ? 'Checking this page' : pageStatus?.readyToSubmit ? 'Ready to submit' :
+    const heading = pageStatus?.readyToSubmit ? 'Ready to submit' :
       reviewCount ? `${reviewCount} ${reviewCount === 1 ? 'question needs' : 'questions need'} review` : 'Review your application';
     const verifiedOnly = verified.every(f => !f.confirmedOnForm && f.statusReason !== 'left_blank');
     const countedAs = verifiedOnly ? 'verified' : 'reviewed';
@@ -209,7 +301,7 @@ export class ReviewPanelController {
       <aside class="odos-panel" aria-label="Odos application review">
         <header class="odos-header">
           <span class="odos-wordmark">Odos</span>
-          <span class="panel-context">${escapeHtml(step)}</span>
+          <span class="panel-context" data-step="${escapeHtml(step)}" data-summary="${escapeHtml(heading)}">${escapeHtml(step)}</span>
           <div class="header-actions">
             <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
             <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Close review and stop Odos" title="Close review and stop Odos">&times;</button>
@@ -220,6 +312,8 @@ export class ReviewPanelController {
             <h2 id="review-heading" tabindex="-1">${heading}</h2>
             ${total ? `<progress value="${verified.length}" max="${total}" aria-label="${count}"></progress>
               <p class="review-count">${count}</p>` : ''}
+            ${profileSet ? `<p class="review-count set-line">Filling from: <strong>${escapeHtml(profileSet.label)}</strong>
+              ${profileSet.onChange ? '<button type="button" id="btn-change-set" class="text-btn">Change</button>' : ''}</p>` : ''}
             ${captcha?.present ? `<p class="captcha-alert" role="status">Complete the ${escapeHtml(captcha.type || '')} CAPTCHA on the form before submitting.</p>` : ''}
             <ul class="field-list review-list">${mismatchRows}${unanswered.map(({f, i}) => this.renderReviewRow(f, i, 'empty')).join('')}</ul>
             <p id="no-search-results" hidden>No matching questions.</p>
@@ -245,14 +339,45 @@ export class ReviewPanelController {
         </div>
       </aside>`;
 
+    this.bindHeader();
+    this.shadow.getElementById('btn-change-set')?.addEventListener('click', () => profileSet?.onChange?.());
+    restore();
+    this.bindReviewActions(filledFields, emptyFields);
+  }
+
+  private bindHeader(): void {
     this.setExpanded(this.isExpanded);
-    this.shadow.getElementById('btn-toggle-expand')!.addEventListener('click', () => this.setExpanded(!this.isExpanded));
-    this.shadow.getElementById('btn-close-panel')!.addEventListener('click', () => {
+    this.shadow!.getElementById('btn-toggle-expand')!.addEventListener('click', () => this.setExpanded(!this.isExpanded));
+    this.shadow!.getElementById('btn-close-panel')!.addEventListener('click', () => {
       this.options.onClose?.();
       this.destroy();
     });
-    restore();
-    this.bindReviewActions(filledFields, emptyFields);
+  }
+
+  /** While Odos is filling or changing step there is nothing to review yet: show what it is
+   * doing and keep the previous step's questions off screen. */
+  private showWorking(status: PageStatus): void {
+    const step = `Page ${status.pageNumber}${status.title ? ' · ' + status.title : ''}`;
+    this.shadow!.innerHTML = `
+      <style>${PANEL_CSS}</style>
+      <aside class="odos-panel" aria-label="Odos application review" aria-busy="true">
+        <header class="odos-header">
+          <span class="odos-wordmark">Odos</span>
+          <span class="panel-context" data-step="${escapeHtml(step)}" data-summary="Working…">${escapeHtml(step)}</span>
+          <div class="header-actions">
+            <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
+            <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Close review and stop Odos" title="Close review and stop Odos">&times;</button>
+          </div>
+        </header>
+        <div id="panel-content">
+          <div class="odos-body">
+            <h2 id="review-heading" tabindex="-1">Working on this page</h2>
+            <progress aria-label="Working"></progress>
+            <p class="review-count" role="status">${escapeHtml(status.message)}</p>
+          </div>
+        </div>
+      </aside>`;
+    this.bindHeader();
   }
 
   private bindReviewActions(filledFields: FormField[], emptyFields: FormField[]): void {
@@ -454,6 +579,9 @@ export class ReviewPanelController {
     const label = expanded ? 'Minimize review' : 'Expand review';
     button.setAttribute('aria-label', label);
     button.title = label;
+    // Minimized, the header carries the outcome so a step that needs attention is still visible.
+    const context = this.shadow.querySelector<HTMLElement>('.panel-context');
+    if (context) context.textContent = (expanded ? context.dataset.step : context.dataset.summary) || '';
   }
 
   private goToQuestion(field: FormField): void {
@@ -478,7 +606,8 @@ export class ReviewPanelController {
     const panelRect = this.host?.getBoundingClientRect();
     if (panelRect && fieldRect.left < panelRect.right && fieldRect.right > panelRect.left &&
         fieldRect.top < panelRect.bottom && fieldRect.bottom > panelRect.top) this.setExpanded(false);
-    target.focus({ preventScroll: true });
+    // Focusing a custom dropdown opens its menu over the form; scrolling to it is enough.
+    if (field.type !== 'combobox') target.focus({ preventScroll: true });
     if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       target.animate?.([{ outline: '3px solid #653a6a' }, { outline: '3px solid transparent' }], { duration: 1400 });
     }
@@ -597,7 +726,7 @@ export class ReviewPanelController {
     const expectedLabel = f.source === 'existing' ? 'Previously on the form' : f.source === 'manual' ? 'Your answer' : 'Odos entered';
     const compare = !f.missingFromStep && (isUnverified || changed) && f.matchedValue !== undefined;
     const acceptLabel = f.missingFromStep ? 'This question no longer applies' : opaque ? 'I answered this on the form' :
-      hasAnswer(f) ? 'Use the current answer' : 'Leave this blank';
+      hasAnswer(f) ? f.type === 'file' ? 'Use the attached file' : 'Use the current answer' : 'Leave this blank';
     return `
       <li class="field-item ${listType === 'empty' ? 'field-item-empty' : 'field-item-unverified'}" data-type="${listType}" data-index="${i}" data-field-key="${key}">
         <p class="question-kind ${kind === 'Optional question' ? 'optional-kind' : ''}">${kind}</p>
@@ -739,6 +868,8 @@ export class ReviewPanelController {
   }
 
   destroy(): void {
+    this.question?.resolve(null);
+    this.question = null;
     if (this.host) {
       this.host.remove();
       this.host = null;

@@ -18,28 +18,32 @@ import { attachApplicationDocument, fillFieldWithValue } from '../autofillEngine
 import type { ReviewPanelController, PageStatus } from '../ui/panel';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
-import { resolveDictionaryHint } from '../../core/fieldSchema';
+import { resolveCanonicalValue, resolveDictionaryHint } from '../../core/fieldSchema';
+import { applyProfileSet } from '../../core/profileSets';
 import { isElementVisible, waitForSettle } from '../../core/dom';
 import { documentForRole, roleForUpload } from '../../core/applicationDocuments';
 import { scopeForKind, scopeForQuestion, type AnswerContext } from '../../core/answerPolicy';
 import { manualStateReadable } from '../adapters/questionInventory';
 import { BUILD_ID } from '../../core/buildInfo';
 import { isSameJobUrl } from '../../core/dedupe';
-import { Application, DocumentRole, Job } from '../../core/models';
+import { Application, DocumentRole, Job, Profile } from '../../core/models';
 import { clickAdvanceButton, controlText, describeStop, isSafeToAdvance, NEXT_TEXT, StopReason, waitForPageChange } from '../../core/navigation';
 import { isSubmitControl } from '../submitGuard';
 import { checkBeforeNext, fillCurrentPage, refreshCurrentPage, formIsUpdating, PageFillResult } from './pageFill';
 import { acceptCurrentAnswer, collectManualEdits, hasAnswer, hasPartialAnswer, isValidAnswer, readFieldValue, verifyFieldCommit, ManualEdit, snapshotAnswers } from './fieldValues';
-import { watchApplicationReview } from './singlePageReview';
+import { ACTION_SELECTOR, isFinalApplicationAction, watchApplicationReview } from './singlePageReview';
+import { receiptSelectors, watchApplicationConfirmation } from '../adapters/confirmation';
 import { attachLearningListeners } from './learning';
 import {
   armContinuation,
+  armSubmission,
   disarmContinuation,
   getApplicationRecord,
   getSubmissionMarker,
   getPageData,
   getResumeFile,
   setApplicationDocument,
+  setApplicationProfileSet,
   logPrefilledApplication,
   logSubmission,
   openSubmittedApplication,
@@ -47,7 +51,8 @@ import {
   ResumeFile,
   RunContinuation,
   saveAnswer,
-  semanticMatch
+  semanticMatch,
+  type SubmissionSnapshot
 } from './messaging';
 
 const PAGE_CHANGE_TIMEOUT_MS = 15000;
@@ -119,10 +124,15 @@ export class ApplicationRun {
 
   private adapter!: AtsAdapter;
   private data!: PageData;
+  /** The saved profile with the chosen set of country-specific details applied. */
+  private profile!: Profile;
+  private profileSetLabel?: string;
   private job!: Partial<Job>;
   private application!: Application;
   private isDuplicate = false;
   private stopConfirmation?: () => void;
+  private stopFinalAction?: () => void;
+  private submissionAttempt?: { snapshot: SubmissionSnapshot; saved: Promise<void> };
   private documents: Partial<Record<DocumentRole, ResumeFile>> = {};
   private pages: PageRecord[] = [];
   private panel: ReviewPanelController | null = null;
@@ -191,15 +201,16 @@ export class ApplicationRun {
       this.stopSinglePageReview = watchApplicationReview(
         () => location.href === url.href || isSameJobUrl(url.href, location.href) ? this.adapter.applicationRoot!(document) : null,
         form => this.currentPage?.fill.fields.some(f => form.contains(f.element)) ?? false,
-        submitting => this.checkSinglePage(submitting)
+        submitting => this.checkSinglePage(submitting),
+        () => this.captureSubmissionAttempt()
       );
     }
     if (this.adapter.id !== 'workday') {
       const roles: DocumentRole[] = ['resume', 'cover_letter', 'other'];
       await Promise.all(roles.map(role => this.loadDocument(role)));
     }
-    if (this.cancelled) return this.stoppedMessage();
-    this.observeConfirmation();
+    if (this.cancelled || !await this.chooseProfileSet()) return this.stoppedMessage();
+    if (!this.stopSinglePageReview) this.watchFinalAction(url);
     if (this.adapter.id === 'workday') {
       const holdNext = (event: Event) => {
         if (!this.running || this.clickingNext) return;
@@ -214,6 +225,51 @@ export class ApplicationRun {
     }
 
     return this.loop({ fillFirst: true });
+  }
+
+  /**
+   * With more than one set of details saved (a US and a Canadian address, say), the applicant
+   * says which one this application uses before anything is typed. The answer is kept on the
+   * application, so later steps and reruns do not ask again. False when they closed the panel.
+   */
+  private async chooseProfileSet(change = false): Promise<boolean> {
+    // The question is worded in the review bundle, which has room for the country tables.
+    const question = this.Panel.profileSetQuestion(this.data.profile, this.job);
+    const choices = question?.choices ?? [];
+    let id = change ? undefined : this.application.profileSetId;
+    if (question && !choices.some(choice => choice.id === id)) {
+      if (!this.panel) this.showWorking('');
+      id = await this.panel!.ask(question) ?? undefined;
+      if (!id || this.cancelled) return false;
+      try {
+        this.application = await setApplicationProfileSet(this.application.id, id);
+      } catch (err) {
+        console.warn('[Odos] Could not remember which details to use:', err);
+      }
+    }
+    this.profile = applyProfileSet(this.data.profile, id);
+    this.profileSetLabel = choices.find(choice => choice.id === id)?.label;
+    return true;
+  }
+
+  /** Panel "Change": pick another set, then replace the answers on this step that came from it. */
+  private async changeProfileSet(): Promise<void> {
+    const page = this.currentPage;
+    if (this.running || !page || !await this.chooseProfileSet(true)) return;
+    this.running = true;
+    try {
+      this.showWorking('Updating your details…');
+      for (const f of page.fill.fields) {
+        if (!f.canonical || (f.source !== 'profile' && hasAnswer(f))) continue;
+        const value = resolveCanonicalValue(f.canonical, this.profile, this.data.answers, { rowIndex: f.rowIndex, question: f.label, jobCountry: this.job.location });
+        if (!value || value === f.matchedValue) continue;
+        await this.fillFromPanel(f, value, false);
+        if (f.source === 'manual') f.source = 'profile';
+      }
+    } finally {
+      this.running = false;
+    }
+    this.stop(this.checkNavigation(page));
   }
 
   blockSubmitted(): string {
@@ -238,11 +294,14 @@ export class ApplicationRun {
 
   cancel(keepReceiptListener = false): void {
     this.cancelled = true;
-    if (!keepReceiptListener) this.stopConfirmation?.();
+    if (!keepReceiptListener) {
+      this.stopConfirmation?.();
+      this.stopFinalAction?.();
+      this.stopSinglePageReview?.();
+    }
     this.stopManualNext?.();
     this.stopWatchingEdits?.();
     this.stopBusyGuard?.();
-    this.stopSinglePageReview?.();
     this.stopLearning?.();
     disarmContinuation();
   }
@@ -307,7 +366,7 @@ export class ApplicationRun {
   private fillInput() {
     return {
       adapter: this.adapter,
-      profile: this.data.profile,
+      profile: this.profile,
       answers: this.data.answers,
       answerContext: this.answerContext,
       documentSelections: this.application.documentSelections,
@@ -321,6 +380,7 @@ export class ApplicationRun {
     this.optionalReviewed.clear();
     this.stopLearning?.();
     this.stopWatchingEdits?.();
+    this.showWorking('Filling in your saved answers…');
     const fill = await fillCurrentPage(this.fillInput());
     const page: PageRecord = { index: this.pageOffset + this.pages.length + 1, title: this.adapter.navigation.pageTitle(document), fill };
     this.pages.push(page);
@@ -401,32 +461,32 @@ export class ApplicationRun {
     return `Odos filled ${filled} fields${pagesText}${check}. ${decision.message}${page?.title ? ` [${page.title}]` : ''}`;
   }
 
-  private renderPanel(decision: Decision): void {
-    const page = this.currentPage;
-    if (!page) return;
-    const captcha = this.adapter.detectCaptcha ? this.adapter.detectCaptcha(document) : detectPageCaptcha(document);
-    const status = this.pageStatus(page, decision);
-    if (!this.adapter.navigation.multiPage) this.displayedReview = this.reviewState(page, decision);
+  /** The panel opens as soon as Odos starts on a page, so the applicant sees what is happening. */
+  private showWorking(message: string): void {
+    const status: PageStatus = { pageNumber: this.pageOffset + this.pages.length + 1, title: this.adapter.navigation.pageTitle(document), message, working: true };
+    if (this.panel) this.panel.setStatus(status);
+    else this.openPanel([], [], status);
+  }
 
-    this.panel?.destroy();
-    this.panel = new this.Panel({
+  private openPanel(filledFields: FormField[], emptyFields: FormField[], status: PageStatus): void {
+    const options = {
       job: this.job,
       application: this.application,
       atsName: this.adapter.name,
-      filledFields: page.fill.filledFields,
-      emptyFields: page.fill.emptyFields,
-      captcha,
+      filledFields,
+      emptyFields,
+      captcha: this.adapter.detectCaptcha ? this.adapter.detectCaptcha(document) : detectPageCaptcha(document),
       isDuplicate: this.isDuplicate,
       pageStatus: status,
-      onContinue: status.canContinue ? () => void this.resume() : undefined,
+      onContinue: () => void this.resume(),
       onConfirmSubmitted: () => this.markSubmitted(false),
       onViewApplication: () => openSubmittedApplication(this.application.id),
       onUndoPrefill: () => this.undoCurrentPage(),
       documents: this.data.profile.resumes,
-      onChooseDocument: (field, id) => this.chooseDocument(field, id),
-      onFillField: (field, value, remember, scope) => this.fillFromPanel(field, value, remember, scope),
+      onChooseDocument: (field: FormField, id: string | null) => this.chooseDocument(field, id),
+      onFillField: (field: FormField, value: string, remember: boolean, scope?: 'personal' | 'employer' | 'application') => this.fillFromPanel(field, value, remember, scope),
       answerContext: this.answerContext,
-      onAcceptCurrent: field => {
+      onAcceptCurrent: (field: FormField) => {
         if (field.missingFromStep) {
           field.removalReviewed = true;
           return true;
@@ -451,11 +511,26 @@ export class ApplicationRun {
       onSaveAnswers: async (edits: ManualEdit[]) => {
         for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext) });
       },
+      profileSet: this.profileSetLabel ? { label: this.profileSetLabel, onChange: () => void this.changeProfileSet() } : undefined,
       onClose: () => { this.cancel(true); this.panel = null; },
       getDiagnostics: () => this.Panel.reportFields(this.allFields, this.adapter.id),
       buildId: BUILD_ID
-    });
-    this.panel.render();
+    };
+    // One panel for the whole run: rebuilding it at every stop reopened a minimized panel and
+    // left the previous step's questions on screen while the next step was being filled.
+    if (this.panel) this.panel.update(options);
+    else {
+      this.panel = new this.Panel(options);
+      this.panel.render();
+    }
+  }
+
+  private renderPanel(decision: Decision): void {
+    const page = this.currentPage;
+    if (!page) return;
+    const status = this.pageStatus(page, decision);
+    if (!this.adapter.navigation.multiPage) this.displayedReview = this.reviewState(page, decision);
+    this.openPanel(page.fill.filledFields, page.fill.emptyFields, status);
     this.stopWatchingEdits?.();
     this.watchApplicantEdits(page);
     this.stopManualNext?.();
@@ -621,12 +696,9 @@ export class ApplicationRun {
     if (this.submissionRecorded) return true;
     if (this.recordingSubmission || !this.application) return false;
     this.recordingSubmission = true;
-    this.stopConfirmation?.();
-    const saved = await logSubmission({
-      applicationId: this.application.id,
-      submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || [], this.currentPage?.index, this.currentPage?.title) },
-      resumeId: documentForRole(this.data.profile, this.application.documentSelections, 'resume')?.id
-    });
+    const attempt = auto ? this.submissionAttempt : undefined;
+    await attempt?.saved;
+    const saved = await logSubmission(attempt?.snapshot ?? this.submissionSnapshot());
     this.recordingSubmission = false;
     if (!saved) {
       this.panel?.setStatus({
@@ -635,6 +707,8 @@ export class ApplicationRun {
       });
       return false;
     }
+    this.stopConfirmation?.();
+    this.stopFinalAction?.();
     this.submissionRecorded = true;
     if (this.panel) {
       if (auto) this.panel.showSubmittedNotice();
@@ -647,20 +721,47 @@ export class ApplicationRun {
     return true;
   }
 
-  private observeConfirmation(): void {
-    const check = () => {
-      if (this.adapter.confirmationDetected(new URL(window.location.href), document)) {
-        this.markSubmitted(true);
-      }
+  private submissionSnapshot(): SubmissionSnapshot {
+    return {
+      applicationId: this.application.id,
+      submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || [], this.currentPage?.index, this.currentPage?.title) },
+      resumeId: documentForRole(this.data.profile, this.application.documentSelections, 'resume')?.id
     };
-    const observer = new MutationObserver(check);
-    observer.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('popstate', check);
-    window.addEventListener('hashchange', check);
-    this.stopConfirmation = () => {
-      observer.disconnect();
-      window.removeEventListener('popstate', check);
-      window.removeEventListener('hashchange', check);
+  }
+
+  private captureSubmissionAttempt(): void {
+    if (this.submissionRecorded || this.recordingSubmission ||
+        this.adapter.confirmationDetected(new URL(location.href), document)) return;
+    const snapshot = this.submissionSnapshot();
+    const saved = armSubmission(snapshot, receiptSelectors[this.adapter.id]);
+    this.submissionAttempt = { snapshot, saved };
+    this.stopConfirmation?.();
+    const stop = watchApplicationConfirmation(() => {
+      if (this.adapter.confirmationDetected(new URL(location.href), document)) void this.markSubmitted(true);
+    });
+    const timer = setTimeout(stop, 120_000);
+    this.stopConfirmation = () => { stop(); clearTimeout(timer); };
+  }
+
+  private watchFinalAction(startUrl: URL): void {
+    const onAction = (event: Event) => {
+      if (!event.isTrusted || event.defaultPrevented || this.running || !this.adapter.navigation.isFinalPage(document)) return;
+      if (location.href !== startUrl.href && !isSameJobUrl(startUrl.href, location.href)) return;
+      const button = event instanceof SubmitEvent ? event.submitter :
+        event.target instanceof Element ? event.target.closest(ACTION_SELECTOR) : null;
+      if (!button || !isFinalApplicationAction(button)) return;
+      const root = this.adapter.applicationRoot?.(document);
+      if (this.adapter.id !== 'workday' && root && !root.contains(button)) return;
+      if (this.adapter.id === 'workday' &&
+          !button.matches('[data-automation-id="pageFooterNextButton"], [data-automation-id="bottom-navigation-next-button"]') &&
+          !button.closest('[data-automation-id="form-page"]')) return;
+      this.captureSubmissionAttempt();
+    };
+    window.addEventListener('click', onAction, true);
+    window.addEventListener('submit', onAction, true);
+    this.stopFinalAction = () => {
+      window.removeEventListener('click', onAction, true);
+      window.removeEventListener('submit', onAction, true);
     };
   }
 

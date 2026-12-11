@@ -42,6 +42,19 @@ function namedCountries(question: string): Set<string> {
   return ids;
 }
 
+/** The country a job location names as a complete component: "Toronto, Canada", "Remote - US". */
+export function locationCountry(location: string | undefined): string | undefined {
+  const found = new Set<string>();
+  for (const part of (location || '').split(/[,;|/()]| - /)) {
+    const component = normalize(part);
+    const code = component !== 'georgia' && countries().get(component);
+    if (code) found.add(code);
+  }
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+export { countryCode };
+
 export function eligibilityKind(question: string): 'work_authorization' | 'requires_sponsorship' | undefined {
   if (/sponsor(?:ship)?|require (?:a |an )?(?:visa|work permit)/i.test(question)) return 'requires_sponsorship';
   if (/authori[sz](?:ed|ation).*work|work authori[sz]ation|(?:eligible|eligibility|permitted|right) to work/i.test(question)) return 'work_authorization';

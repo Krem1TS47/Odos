@@ -16,7 +16,6 @@ Odos is a local-first browser extension (Manifest V3, Chrome first) written in T
   - `models/`: Zod schemas and TypeScript types for `Profile`, `StoredAnswer`, `Job`, `Application`.
   - `storage/`: Dexie database schema and `StorageRepository` interface.
   - `dedupe.ts`: Canonical URL formatting and `dedupeKey` calculation.
-  - `config/`: Parsers, exporters, and bundled configuration seed for `profile.yaml` and `answers.yaml`.
 - `extension/src/content/`:
   - Injected script running on matching ATS domains.
   - `submitGuard.ts`: Invariant 1 enforcement.

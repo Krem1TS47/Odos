@@ -1,31 +1,13 @@
 import { repository } from '../core/storage/repository';
-import bundledConfig from '../core/config/bundledConfig.json';
 import { PromptApiProvider, SemanticMatcher, SemanticRequest } from '../core/semantic';
 import { documentForRole } from '../core/applicationDocuments';
 import { loadSettings } from '../core/settings';
 import { dashboardPath, type DashboardRecord } from '../core/dashboardRoute';
+import { clearSubmissionAttempt, finishRedirectedSubmission, getRedirectedSubmission, rememberSubmissionAttempt } from './pendingSubmission';
 
 // Semantic tier (eng review R6b): the on-device Prompt API is reachable from extension
 // contexts, so the content script asks the worker over messaging. Unavailable => null.
 const semanticMatcher = new SemanticMatcher(new PromptApiProvider(), { timeoutMs: 2500 });
-
-// Keep the last seed (without file bytes) so an extension update can distinguish
-// bundled defaults from an applicant's edited profile, opt-outs and deletions.
-async function syncBundledConfig(force = false) {
-  const config = bundledConfig as unknown as import('../core/storage/repository').YamlSeed & {
-    bundledAt: string; defaultResume?: { fileName: string; fileType: string; dataBase64: string } | null
-  };
-  const meta = (await chrome.storage.local.get('odos_sync')).odos_sync;
-  const result = await repository.syncFromYamlConfig(config, force, meta?.seed);
-  await chrome.storage.local.set({
-    odos_sync: { bundledAt: config.bundledAt, seed: { profile: config.profile, answers: config.answers, defaultResumeName: config.defaultResume?.fileName } }
-  });
-  return result;
-}
-
-chrome.runtime.onInstalled.addListener(() => {
-  syncBundledConfig().catch((err) => console.warn('[Odos] YAML sync skipped or failed:', err));
-});
 
 // ---------------------------------------------------------------------------
 // Multi-page continuation: when a step change reloads the page, the content script's run ends.
@@ -70,6 +52,7 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void chrome.storage.session.remove(continuationKey(tabId));
+  void clearSubmissionAttempt(tabId);
 });
 
 // Handle extension keyboard shortcut (e.g. Alt+Shift+O)
@@ -129,6 +112,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         case 'SET_APPLICATION_DOCUMENT': {
           const application = await repository.setApplicationDocument(message.applicationId, message.role, message.documentId);
+          sendResponse({ success: true, data: { application } });
+          break;
+        }
+
+        case 'SET_APPLICATION_PROFILE_SET': {
+          const application = await repository.setApplicationProfileSet(message.applicationId, message.profileSetId);
           sendResponse({ success: true, data: { application } });
           break;
         }
@@ -221,9 +210,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'LOG_SUBMISSION': {
           const { applicationId, submittedAnswers, resumeId } = message.payload;
           const updated = await repository.markApplicationSubmitted(applicationId, submittedAnswers, resumeId);
+          if (_sender.tab?.id !== undefined) await clearSubmissionAttempt(_sender.tab.id, applicationId);
           sendResponse({ success: true, data: { application: updated } });
           break;
         }
+
+        case 'ARM_SUBMISSION':
+          sendResponse({ success: await rememberSubmissionAttempt(_sender, message.payload, message.receiptSelector) });
+          break;
+
+        case 'GET_REDIRECTED_SUBMISSION':
+          sendResponse({ success: true, data: await getRedirectedSubmission(_sender) });
+          break;
+
+        case 'FINISH_REDIRECTED_SUBMISSION':
+          sendResponse({ success: await finishRedirectedSubmission(_sender, message.applicationId) });
+          break;
 
         case 'GET_APPLICATION': {
           const application = await repository.getApplication(message.applicationId);
@@ -263,23 +265,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'SEMANTIC_STATUS': {
           const available = await semanticMatcher.isAvailable();
           sendResponse({ success: true, data: { available, provider: semanticMatcher.providerId } });
-          break;
-        }
-
-        case 'SYNC_FROM_REPO_CONFIG': {
-          const result = await syncBundledConfig(true);
-          const updatedProfile = await repository.getProfile();
-          const updatedAnswers = await repository.listAnswers();
-          sendResponse({
-            success: true,
-            data: {
-              profile: updatedProfile,
-              answers: updatedAnswers,
-              syncedAnswersCount: result.answersCount,
-              hasResume: result.hasResume,
-              bundledAt: (bundledConfig as any).bundledAt
-            }
-          });
           break;
         }
 

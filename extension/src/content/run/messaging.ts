@@ -71,6 +71,12 @@ export async function setApplicationDocument(applicationId: string, role: Docume
   return response.data.application;
 }
 
+export async function setApplicationProfileSet(applicationId: string, profileSetId: string): Promise<Application> {
+  const response = await send<{ application: Application }>({ type: 'SET_APPLICATION_PROFILE_SET', applicationId, profileSetId });
+  if (!response.success || !response.data) throw new Error(response.error || 'Could not save which details to use.');
+  return response.data.application;
+}
+
 export async function getSubmissionMarker(url: string, role?: Pick<Job, 'company' | 'title'>): Promise<string | null> {
   const result = await send<{ submittedAt: string | null }>({ type: 'GET_SUBMISSION_MARKER', url, company: role?.company, title: role?.title });
   if (!result.success) throw new Error(result.error || 'Could not check submission history.');
@@ -102,8 +108,19 @@ export async function getApplicationRecord(applicationId: string, jobId: string)
   return resp.success && resp.data ? resp.data : null;
 }
 
-export async function logSubmission(payload: { applicationId: string; submittedAnswers: Record<string, string>; resumeId?: string }): Promise<boolean> {
+export interface SubmissionSnapshot {
+  applicationId: string;
+  submittedAnswers: Record<string, string>;
+  resumeId?: string;
+}
+
+export async function logSubmission(payload: SubmissionSnapshot): Promise<boolean> {
   return (await send({ type: 'LOG_SUBMISSION', payload })).success;
+}
+
+export async function armSubmission(payload: SubmissionSnapshot, receiptSelector?: string): Promise<void> {
+  const result = await send({ type: 'ARM_SUBMISSION', payload, receiptSelector });
+  if (!result.success) console.warn('[Odos] Could not track the submission across navigation:', result.error);
 }
 
 export async function openSubmittedApplication(applicationId?: string): Promise<void> {

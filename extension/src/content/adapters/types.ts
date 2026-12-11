@@ -80,6 +80,8 @@ export interface FormField {
   manualControls?: HTMLElement[];
   documentRole?: DocumentRole;
   documentFileName?: string;
+  /** Workday can retain uploaded files in the widget after clearing its picker. */
+  workdayUpload?: Element;
   matchedValue?: string;
   /** Metadata of every file retained by the native input at verification. */
   fileSignature?: string;

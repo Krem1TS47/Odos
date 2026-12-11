@@ -1,5 +1,5 @@
 import { postingHeadings } from '../../detect/postingHeadings';
-import { hasApplicationConfirmation } from './confirmation';
+import { hasApplicationConfirmation, receiptSelectors } from './confirmation';
 import { AtsAdapter, FormField } from './types';
 import { SINGLE_PAGE_NAVIGATOR } from '../../core/navigation';
 import { collectControls, describeControl } from '../../core/controlClassifier';
@@ -132,7 +132,7 @@ export class LeverAdapter implements AtsAdapter {
   }
 
   confirmationDetected(url: URL, doc: Document): boolean {
-    return hasApplicationConfirmation(url, doc, '.application-confirmation, [data-qa="confirmation-page"]');
+    return hasApplicationConfirmation(url, doc, receiptSelectors.lever);
   }
 
   detectCaptcha(doc: Document): CaptchaDetection {
