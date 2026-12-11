@@ -1,5 +1,6 @@
 import { AtsAdapter, FormField } from '../adapters/types';
 import { executeAutofill, FillResult } from '../autofillEngine';
+import type { ConfirmFn } from '../proposal';
 import { captureFieldSnapshot, FieldSnapshot } from '../../core/filler';
 import { processDynamicAdditions } from '../../core/repeatableManager';
 import { bindRepeatRows } from '../../core/repeatRowIdentity';
@@ -21,6 +22,8 @@ export interface PageFillInput {
   answerContext?: AnswerContext;
   semanticMatch?: SemanticMatchFn;
   doc?: Document;
+  /** Interactive fill: asked before each answer is written. */
+  confirm?: ConfirmFn;
 }
 
 export interface PageFillResult extends FillResult {
@@ -167,7 +170,12 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
     const added = inventory(page, input);
     const pending = [...added, ...page.fields.filter(f => f.statusReason === 'question_added' && !added.includes(f))];
     if (!pending.length) break;
-    await executeAutofill(pending, { ...input, adapterId: input.adapter.id });
+    const result = await executeAutofill(pending, { ...input, adapterId: input.adapter.id });
+    if (result.cancelled) {
+      // Write nothing more: no further passes, which would ask about newly revealed questions.
+      page.cancelled = true;
+      break;
+    }
   }
   checkBeforeNext(page, input);
 }

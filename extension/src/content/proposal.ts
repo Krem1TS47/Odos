@@ -1,0 +1,25 @@
+import type { FillSource, FormField } from './adapters/types';
+
+/**
+ * Interactive fill (docs/design/interactive-fill-plan.md): what the engine is about to enter,
+ * shown to the applicant before anything is written.
+ */
+export interface Proposal {
+  /** One field today; the lines of one group once grouping lands. */
+  fields: FormField[];
+  /** The value for each field, or null when Odos has no answer and the applicant is asked. */
+  values: (string | null)[];
+  /** Where each value came from; undefined when there is no value. */
+  sources: (FillSource | undefined)[];
+  kind: 'answer' | 'file';
+}
+
+export type Decision =
+  /** Enter these values. A value that differs from the proposal is the applicant's own. */
+  | { action: 'fill'; values: string[]; remember?: boolean[] }
+  /** Leave the field alone and move on. */
+  | { action: 'skip' }
+  /** The panel was closed or the page changed: write nothing more in this run. */
+  | { action: 'cancel' };
+
+export type ConfirmFn = (proposal: Proposal) => Promise<Decision>;
