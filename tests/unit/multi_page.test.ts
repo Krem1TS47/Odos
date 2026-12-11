@@ -142,7 +142,13 @@ describe('decideNextStep', () => {
 
   it('settings normalize bad values to defaults', () => {
     expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
-    expect(normalizeSettings({ autoAdvancePages: false, maxPagesPerRun: 999 })).toEqual({ autoAdvancePages: false, maxPagesPerRun: DEFAULT_SETTINGS.maxPagesPerRun });
+    expect(normalizeSettings({ autoAdvancePages: false, maxPagesPerRun: 999 })).toEqual({ ...DEFAULT_SETTINGS, autoAdvancePages: false });
+  });
+
+  it('fill mode defaults to review for settings saved before it existed, and keeps a valid choice', () => {
+    expect(normalizeSettings({ autoAdvancePages: true, maxPagesPerRun: 12 }).fillMode).toBe('review');
+    expect(normalizeSettings({ fillMode: 'interactive' }).fillMode).toBe('interactive');
+    expect(normalizeSettings({ fillMode: 'everything' }).fillMode).toBe('review');
   });
 });
 

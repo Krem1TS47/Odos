@@ -65,6 +65,40 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
 
   return (
     <div className="space-y-6 max-w-3xl">
+      {/* How Odos fills */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold flex items-center gap-2">
+            <Layers className="h-4 w-4 text-foreground" /> How Odos fills
+          </CardTitle>
+          <CardDescription className="text-xs">
+            Choose whether Odos fills a page and then shows you what it entered, or asks you before each answer. Asking before each answer is still being built: choosing it has no effect yet.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="radio"
+              name="fill-mode"
+              checked={settings.fillMode === 'review'}
+              onChange={() => updateSettings({ fillMode: 'review' })}
+              className="h-4 w-4 border-input"
+            />
+            Fill the page, then show me what was entered
+          </label>
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="radio"
+              name="fill-mode"
+              checked={settings.fillMode === 'interactive'}
+              onChange={() => updateSettings({ fillMode: 'interactive' })}
+              className="h-4 w-4 border-input"
+            />
+            Ask me before each answer
+          </label>
+        </CardContent>
+      </Card>
+
       {/* Multi-page applications */}
       <Card>
         <CardHeader>
