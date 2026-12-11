@@ -80,6 +80,13 @@ export const PANEL_CSS = theme + `
   .choice-list { list-style: none; padding: 0; display: grid; gap: 8px; margin-top: 14px; }
   .choice-btn { width: 100%; display: grid; gap: 2px; text-align: start; padding: 10px 12px; border: 1px solid var(--odos-rule); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
   .choice-btn:hover, .choice-btn:focus-visible { border-color: var(--odos-rail); }
+  .odos-character:empty { display: none; }
+  .card-line { display: grid; gap: 6px; margin-block-end: 12px; }
+  .card-value { padding: 7px 8px; border: 1px solid var(--odos-rule); border-radius: 6px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .card-remember { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--odos-muted); }
+  .card-remember[hidden] { display: none; }
+  .card-notice { padding: 8px 10px; margin-block-end: 10px; background: #f9f3e8; border-radius: 7px; color: var(--odos-amber); font-size: 13px; }
+  .card-actions { margin-block: 4px 6px; }
   .choice-hint { font-size: 11px; font-weight: 400; color: var(--odos-muted); margin-inline-start: 6px; }
   .set-line .text-btn { margin-inline-start: 6px; }
   .text-btn { min-height: 28px; border: 0; background: transparent; color: var(--odos-muted); padding: 2px 0; text-align: start; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }

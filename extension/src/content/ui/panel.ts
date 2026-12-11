@@ -10,6 +10,7 @@ import { roleForUpload, documentRoleLabel, documentForRole } from '../../core/ap
 import { hasAnswer, readFieldValue, type ManualEdit } from '../run/fieldValues';
 import { manualStateReadable } from '../adapters/questionInventory';
 import { scopeForQuestion, type AnswerContext, type AnswerScopeKind } from '../../core/answerPolicy';
+import type { Decision, Proposal } from '../proposal';
 
 export type { ManualEdit };
 
@@ -74,6 +75,29 @@ function escapeHtml(text: string | undefined | null): string {
     .replace(/'/g, '&#39;');
 }
 
+const SOURCE_TEXT: Record<string, string> = {
+  profile: 'From your profile',
+  answer: 'From a saved answer',
+  resume: 'From your résumé',
+  heuristic: 'Odos’s closest match from your information',
+  ai: 'Suggested draft',
+  existing: 'Already on the form',
+  manual: 'Your answer'
+};
+
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** One proposal waiting for the applicant's decision (interactive fill). */
+interface WaitingCard {
+  proposal: Proposal;
+  number: number;
+  focus: boolean;
+  /** The applicant chose to answer a custom dropdown on the page; holds the value it had then. */
+  picking?: string;
+  rendered?: boolean;
+  resolve: (decision: Decision) => void;
+}
+
 /** A question Odos needs answered before it can go on, such as which details to fill from. */
 export interface PanelQuestion {
   title: string;
@@ -92,6 +116,10 @@ export class ReviewPanelController {
   private searchQuery: string = '';
   private question: (PanelQuestion & { resolve: (id: string | null) => void }) | null = null;
   private proposals: Array<{ field: FormField; value: string; state: 'pending' | 'saved' | 'dismissed' }> = [];
+  private card: WaitingCard | null = null;
+  private cardNumber = 0;
+  private pickTimer: ReturnType<typeof setInterval> | undefined;
+  private notice = '';
 
   static reportFields(fields: FormField[], adapterId: string, log = false): string {
     const report = buildDiagnostics({ fields, adapterId, url: location.href, version: chrome.runtime?.getManifest?.().version });
@@ -132,6 +160,8 @@ export class ReviewPanelController {
   update(options: ReviewPanelOptions): void {
     this.options = this.withDefaults(options);
     this.proposals = [];
+    // Cards are numbered within a step; the summary of a step ends its count.
+    if (!this.card) this.cardNumber = 0;
     if (!this.host) this.render();
     else this.updateUI();
   }
@@ -141,7 +171,7 @@ export class ReviewPanelController {
    * for them: a suggestion is only marked. Resolves null when the panel is closed instead.
    */
   ask(question: PanelQuestion): Promise<string | null> {
-    this.question?.resolve(null);
+    this.assertNothingWaiting();
     return new Promise(resolve => {
       this.question = { ...question, resolve };
       // A question blocks the run, so it must not wait unseen behind a minimized panel.
@@ -149,6 +179,188 @@ export class ReviewPanelController {
       if (!this.host) this.render();
       else this.updateUI();
     });
+  }
+
+  /** Two things cannot wait for the applicant at once; answering one for them would be a silent decision. */
+  private assertNothingWaiting(): void {
+    if (this.question || this.card) throw new Error('Odos panel: another question is still waiting for the applicant');
+  }
+
+  /**
+   * Interactive fill: shows what Odos is about to enter and waits for Approve, an edited value,
+   * Skip, or the panel being closed (cancel). The card stays on screen, with whatever has been
+   * typed into it, until it is answered: status and review updates do not replace it.
+   * `focus: false` leaves focus where it is, for an applicant who is typing in the form.
+   */
+  propose(proposal: Proposal, opts: { focus?: boolean } = {}): Promise<Decision> {
+    this.assertNothingWaiting();
+    return new Promise(resolve => {
+      this.card = { proposal, number: ++this.cardNumber, focus: opts.focus !== false, resolve };
+      this.isExpanded = true;
+      if (!this.host) this.render();
+      else this.updateUI();
+    });
+  }
+
+  /** Something the applicant asked for did not happen (E1), such as an answer that could not be saved. */
+  notify(message: string): void {
+    this.notice = message;
+    const line = this.shadow?.querySelector<HTMLElement>('.card-notice');
+    if (line) {
+      line.textContent = message;
+      line.hidden = !message;
+    }
+  }
+
+  /** E3: only the applicant's own clicks and key presses decide a card. */
+  private trusted(event: Event): boolean {
+    return event.isTrusted;
+  }
+
+  private cardLine(field: FormField, value: string | null, source: string | undefined, i: number, heading: string): string {
+    const label = escapeHtml(field.label || field.name || 'Application question');
+    const { kind } = this.card!.proposal;
+    let control: string;
+    if (kind === 'file') control = `<p class="card-value">${escapeHtml(value || 'No file chosen')}</p>`;
+    else if (field.type === 'combobox') control = value ? `<p class="card-value">${escapeHtml(value)}</p>` : '';
+    else control = this.answerControl(field, value || '', true);
+    const from = kind === 'file' ? 'From your saved documents' :
+      value ? SOURCE_TEXT[source || ''] || '' : field.type === 'combobox' ? 'Odos has no saved answer. Choose one on the page.' : 'Odos has no saved answer for this.';
+    return `<div class="card-line" data-line="${i}">
+      <${heading} class="field-title"${i === 0 ? ' id="review-heading" tabindex="-1"' : ''}>${kind === 'file' ? 'Attach: ' : ''}${label}</${heading}>
+      ${control}
+      ${from ? `<p class="field-meta">${escapeHtml(from)}</p>` : ''}
+      ${kind === 'answer' && field.type !== 'combobox' ? '<label class="card-remember" hidden><input type="checkbox" data-remember> Remember this answer</label>' : ''}
+    </div>`;
+  }
+
+  private showCard(): void {
+    const card = this.card!;
+    // Already on screen: leave it exactly as it is, including what was typed and where focus is.
+    if (card.rendered && this.shadow!.querySelector('.proposal-card')) return;
+    const { fields, values, sources, kind } = card.proposal;
+    const step = `Question ${card.number}`;
+    const custom = fields.length === 1 && fields[0].type === 'combobox' && kind === 'answer';
+    const hasValue = values.some(Boolean);
+    const required = fields.some(f => f.required);
+    const primary = kind === 'file' ? 'Attach' : custom && !hasValue ? '' : hasValue ? 'Approve' : 'Fill';
+    const picking = card.picking !== undefined;
+    this.shadow!.innerHTML = `
+      <style>${PANEL_CSS}</style>
+      <aside class="odos-panel" aria-label="Odos application review">
+        <header class="odos-header">
+          <span class="odos-wordmark">Odos</span>
+          <span class="odos-character" data-state="asking" aria-hidden="true"></span>
+          <span class="panel-context" data-step="${step}" data-summary="${step}: waiting for you">${step}</span>
+          <div class="header-actions">
+            <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
+            <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Close review and stop Odos" title="Close review and stop Odos">&times;</button>
+          </div>
+        </header>
+        <div id="panel-content">
+          <div class="odos-body proposal-card">
+            <p class="card-notice" role="status" ${this.notice ? '' : 'hidden'}>${escapeHtml(this.notice)}</p>
+            <p class="question-kind ${required ? '' : 'optional-kind'}">${step} · ${required ? 'Required' : 'Optional'}</p>
+            ${fields.map((f, i) => this.cardLine(f, values[i], sources[i], i, fields.length === 1 ? 'h2' : 'h3')).join('')}
+            ${picking ? '<p class="field-meta" role="status">Choose your answer on the page. Odos carries on once you have.</p>' : ''}
+            <div class="fill-actions card-actions">
+              ${primary && !picking ? `<button type="button" data-card="approve">${primary}</button>` : ''}
+              ${custom && !hasValue && !picking ? '<button type="button" data-card="pick">Choose on the page</button>' : ''}
+              <button type="button" class="secondary" data-card="skip">Skip</button>
+            </div>
+            ${custom && hasValue && !picking ? '<button type="button" class="text-btn" data-card="pick">Choose a different one on the page</button>' : ''}
+          </div>
+        </div>
+      </aside>`;
+    card.rendered = true;
+    this.bindHeader();
+    const panel = this.shadow!.querySelector<HTMLElement>('.odos-panel')!;
+    const lines = Array.from(panel.querySelectorAll<HTMLElement>('.card-line'));
+    const controls = lines.map(line => line.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:not([data-remember]), select, textarea'));
+    const read = (control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) =>
+      control instanceof HTMLSelectElement && control.multiple ? Array.from(control.selectedOptions, o => o.value).join('; ') : control.value.trim();
+    const initial = controls.map(control => control ? read(control) : '');
+    // An untouched control stands for the proposal itself, so its source is kept when written.
+    const valueOf = (i: number) => {
+      const control = controls[i];
+      if (!control) return values[i] ?? '';
+      const now = read(control);
+      return now === initial[i] ? values[i] ?? '' : now;
+    };
+    const remembered = (i: number) => lines[i].querySelector<HTMLInputElement>('[data-remember]');
+    const offerRemember = (i: number) => {
+      const box = remembered(i)?.parentElement;
+      if (!box) return;
+      const value = valueOf(i);
+      const known = sources[i] === 'profile' || sources[i] === 'answer' || sources[i] === 'existing';
+      box.hidden = !value || (value === (values[i] ?? '') && known);
+    };
+    controls.forEach((control, i) => {
+      for (const type of ['input', 'change']) control?.addEventListener(type, () => offerRemember(i));
+      offerRemember(i);
+    });
+    const approve = () => {
+      const filled = fields.map((_, i) => valueOf(i));
+      // Approving an answer with nothing in it is leaving the question alone.
+      if (kind === 'answer' && filled.every(value => !value)) return this.resolveCard({ action: 'skip' });
+      this.resolveCard({ action: 'fill', values: filled, remember: fields.map((_, i) => {
+        const box = remembered(i);
+        return Boolean(box?.checked && !box.parentElement!.hidden);
+      }) });
+    };
+    panel.addEventListener('click', event => {
+      const action = (event.target as Element).closest<HTMLElement>('[data-card]')?.dataset.card;
+      if (!action || !this.trusted(event) || this.card !== card) return;
+      if (action === 'approve') approve();
+      else if (action === 'skip') this.resolveCard({ action: 'skip' });
+      else this.pickOnPage(card);
+    });
+    panel.addEventListener('keydown', event => {
+      if (!this.trusted(event) || event.repeat || this.card !== card || event.isComposing) return;
+      const target = event.target as Element;
+      if (event.key === 'Escape') {
+        // The key belongs to the card: the page must not also close a dialog on it.
+        event.preventDefault();
+        event.stopPropagation();
+        this.resolveCard({ action: 'skip' });
+      } else if (event.key === 'Enter' && !event.shiftKey && !picking && primary && !target.closest('button, select, textarea, summary')) {
+        event.preventDefault();
+        event.stopPropagation();
+        approve();
+      }
+    });
+    this.revealOnPage(fields[0]);
+    if (card.focus) {
+      const first = !hasValue && controls[0] || panel.querySelector<HTMLElement>('[data-card]');
+      first?.focus({ preventScroll: true });
+    }
+  }
+
+  /** Custom dropdowns are answered on the form itself: wait there for the applicant's pick. */
+  private pickOnPage(card: WaitingCard): void {
+    const field = card.proposal.fields[0];
+    card.picking = readFieldValue(field);
+    card.rendered = false;
+    this.showCard();
+    this.pickTimer = setInterval(() => {
+      if (this.card !== card) return clearInterval(this.pickTimer);
+      const now = field.element.isConnected ? readFieldValue(field) : null;
+      // The engine re-reads the field after any decision and keeps what the applicant chose.
+      if (now === null || (now && now !== card.picking)) this.resolveCard({ action: 'skip' });
+    }, 250);
+  }
+
+  private resolveCard(decision: Decision): void {
+    const card = this.card;
+    if (!card) return;
+    this.card = null;
+    clearInterval(this.pickTimer);
+    this.notice = '';
+    // Until the run reports what it does next, the answered card must not stay clickable.
+    if (decision.action !== 'cancel' && this.shadow) {
+      this.showWorking({ pageNumber: this.options.pageStatus?.pageNumber ?? 1, title: this.options.pageStatus?.title ?? '', message: decision.action === 'fill' ? 'Filling…' : 'Moving on…', working: true });
+    }
+    card.resolve(decision);
   }
 
   private showQuestion(): void {
@@ -270,6 +482,7 @@ export class ReviewPanelController {
     // A single-page application can replace the whole body between steps.
     if (this.host && !this.host.isConnected && document.body) document.body.appendChild(this.host);
     if (this.question) return this.showQuestion();
+    if (this.card) return this.showCard();
     if (this.options.pageStatus?.working) return this.showWorking(this.options.pageStatus);
     const restore = this.rememberView();
     const { job, atsName, detection, filledFields, emptyFields, captcha, pageStatus, profileSet } = this.options;
@@ -310,6 +523,7 @@ export class ReviewPanelController {
         <div id="panel-content">
           <div class="odos-body">
             <h2 id="review-heading" tabindex="-1">${heading}</h2>
+            ${this.notice ? `<p class="card-notice" role="status">${escapeHtml(this.notice)}</p>` : ''}
             ${total ? `<progress value="${verified.length}" max="${total}" aria-label="${count}"></progress>
               <p class="review-count">${count}</p>` : ''}
             ${profileSet ? `<p class="review-count set-line">Filling from: <strong>${escapeHtml(profileSet.label)}</strong>
@@ -584,7 +798,21 @@ export class ReviewPanelController {
     if (context) context.textContent = (expanded ? context.dataset.step : context.dataset.summary) || '';
   }
 
-  private goToQuestion(field: FormField): void {
+  /** Brings the question a card is about into view and outlines it. Never focuses it. */
+  private revealOnPage(field: FormField): void {
+    const target = this.questionTarget(field);
+    if (!target) return;
+    target.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    this.outline(target);
+  }
+
+  private outline(target: HTMLElement): void {
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      target.animate?.([{ outline: '3px solid #653a6a' }, { outline: '3px solid transparent' }], { duration: 1400 });
+    }
+  }
+
+  private questionTarget(field: FormField): HTMLElement | undefined {
     if (!field?.element.isConnected || field.missingFromStep) return;
     const visible = (el: HTMLElement | undefined | null): el is HTMLElement => {
       if (!el?.isConnected || el.closest('[hidden],[inert],:disabled,[aria-hidden="true"],input[type="hidden"]')) return false;
@@ -594,7 +822,11 @@ export class ReviewPanelController {
     const candidates = [field.element, field.trigger, ...(field.manualControls || []), ...(field.groupElements || []), ...(field.groupButtons || [])];
     if (field.element instanceof HTMLInputElement) candidates.push(...Array.from(field.element.labels || []));
     const targets = candidates.filter(visible);
-    const target = targets.find(el => el.tabIndex >= 0) || targets[0];
+    return targets.find(el => el.tabIndex >= 0) || targets[0];
+  }
+
+  private goToQuestion(field: FormField): void {
+    const target = this.questionTarget(field);
     if (!target) return;
     if (window.innerWidth <= 790) this.setExpanded(false);
     if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) {
@@ -608,9 +840,7 @@ export class ReviewPanelController {
         fieldRect.top < panelRect.bottom && fieldRect.bottom > panelRect.top) this.setExpanded(false);
     // Focusing a custom dropdown opens its menu over the form; scrolling to it is enough.
     if (field.type !== 'combobox') target.focus({ preventScroll: true });
-    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      target.animate?.([{ outline: '3px solid #653a6a' }, { outline: '3px solid transparent' }], { duration: 1400 });
-    }
+    this.outline(target);
   }
 
   private renderDocumentChoices(): string {
@@ -655,6 +885,29 @@ export class ReviewPanelController {
   }
 
   /**
+   * The control an answer is typed or chosen in: a text box, the form's real choices, or a typed
+   * input. On a card (`forCard`) a proposal that is not word for word one of the choices selects
+   * nothing: the first entry says which choice Odos would look for, and leaving it means that.
+   */
+  private answerControl(f: FormField, preset: string, forCard = false): string {
+    if (f.type === 'textarea') return `<textarea aria-label="Answer" rows="3">${escapeHtml(preset)}</textarea>`;
+    if (f.options && f.options.length > 0) {
+      const wanted = forCard ? (f.multiple ? preset.split(';') : [preset]).filter(v => v.trim()) : [preset];
+      const chosen = (o: string) => forCard ? wanted.some(v => sameText(v, o)) : o === preset;
+      const opts = f.options
+        .map((o) => `<option value="${escapeHtml(o)}" ${chosen(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`)
+        .join('');
+      const first = !forCard ? (preset || f.multiple ? '' : '<option value="">Choose…</option>') :
+        f.multiple || f.options.some(chosen) ? '' : `<option value="" selected>${preset ? 'Closest choice to “' + escapeHtml(preset) + '”' : 'Choose…'}</option>`;
+      return `<select ${f.multiple ? 'multiple aria-label="Choose one or more answers"' : 'aria-label="Choose an answer"'}>${first}${opts}</select>`;
+    }
+    const format = f.dateParts ? (f.dateParts.day ? 'date' : f.dateParts.month ? 'month' : 'text') : f.element.getAttribute('type');
+    const type = format === 'date' || format === 'month' ? format : 'text';
+    const placeholder = f.multiple ? 'Separate answers with semicolons' : f.dateParts ? 'Enter the year' : 'Type an answer';
+    return `<input type="${type}" placeholder="${placeholder}" value="${escapeHtml(preset)}" aria-label="Answer" />`;
+  }
+
+  /**
    * Row for a field that needs human attention: failed/skipped (empty list) or unverified
    * (filled list). Shows the closest candidate and an inline answer control.
    */
@@ -694,23 +947,7 @@ export class ReviewPanelController {
       meta = 'Odos couldn’t find a saved answer.';
     }
 
-    let control = '';
-    if (canFill) {
-      const preset = suggestion?.text || '';
-      if (f.type === 'textarea') {
-        control = `<textarea aria-label="Answer" rows="3">${escapeHtml(preset)}</textarea>`;
-      } else if (f.options && f.options.length > 0) {
-        const opts = f.options
-          .map((o) => `<option value="${escapeHtml(o)}" ${o === preset ? 'selected' : ''}>${escapeHtml(o)}</option>`)
-          .join('');
-        control = `<select ${f.multiple ? 'multiple aria-label="Choose one or more answers"' : 'aria-label="Choose an answer"'}>${preset || f.multiple ? '' : '<option value="">Choose…</option>'}${opts}</select>`;
-      } else {
-        const format = f.dateParts ? (f.dateParts.day ? 'date' : f.dateParts.month ? 'month' : 'text') : f.element.getAttribute('type');
-        const type = format === 'date' || format === 'month' ? format : 'text';
-        const placeholder = f.multiple ? 'Separate answers with semicolons' : f.dateParts ? 'Enter the year' : 'Type an answer';
-        control = `<input type="${type}" placeholder="${placeholder}" value="${escapeHtml(preset)}" aria-label="Answer" />`;
-      }
-    }
+    const control = canFill ? this.answerControl(f, suggestion?.text || '') : '';
 
     const context = this.options.answerContext;
     const defaultScope = context && (scopeForQuestion(f.label, context)?.kind || 'personal');
@@ -870,6 +1107,8 @@ export class ReviewPanelController {
   destroy(): void {
     this.question?.resolve(null);
     this.question = null;
+    // Closing the panel while a card waits stops the run: nothing further is written.
+    this.resolveCard({ action: 'cancel' });
     if (this.host) {
       this.host.remove();
       this.host = null;
