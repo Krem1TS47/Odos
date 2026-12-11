@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { clickInPanel, pause, readPanel, startFill, waitCard, waitPanel, waitSummary } from './lib/panel.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const contact = { firstName: 'Ada', lastName: 'Example', email: 'ada@example.test' };
@@ -17,7 +18,6 @@ const skills = { question: 'Which programming languages do you use?', answer: 'P
 const workshop = 'Testing environmental sensors';
 const jobUrl = n => `https://job-boards.greenhouse.io/odosfixture/jobs/${n}`;
 const control = (page, name) => page.locator(`[data-test="${name}"]`);
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function setUpApplicant(context, worker) {
   const page = await context.newPage();
@@ -51,69 +51,6 @@ async function setUpApplicant(context, worker) {
   }
 }
 
-/** Runs `body` with `this` bound to the production panel's closed shadow root. */
-async function inPanel(cdp, body, arg = null) {
-  const { root: doc } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
-  const find = node => {
-    if (node.attributes?.includes('odos-review-panel-host')) return node.shadowRoots?.[0]?.backendNodeId;
-    for (const child of node.children || []) {
-      const found = find(child);
-      if (found) return found;
-    }
-  };
-  const backendNodeId = find(doc);
-  if (!backendNodeId) return null;
-  const { object } = await cdp.send('DOM.resolveNode', { backendNodeId });
-  try {
-    const { result } = await cdp.send('Runtime.callFunctionOn', {
-      objectId: object.objectId, arguments: [{ value: arg }], returnByValue: true, functionDeclaration: `function(arg) { ${body} }`
-    });
-    return result.value;
-  } finally {
-    await cdp.send('Runtime.releaseObject', { objectId: object.objectId });
-  }
-}
-
-const readPanel = cdp => inPanel(cdp, `
-  const card = this.querySelector('.proposal-card');
-  const box = card?.querySelector('.card-line input:not([data-remember]), .card-line select, .card-line textarea');
-  const focus = this.activeElement;
-  return {
-    card: card ? this.getElementById('review-heading').textContent.trim() : null,
-    kind: card?.querySelector('.question-kind')?.textContent || '',
-    value: box ? (box.multiple ? [...box.selectedOptions].map(o => o.value).join('; ') : box.value) : card?.querySelector('.card-value')?.textContent ?? null,
-    buttons: card ? [...card.querySelectorAll('[data-card]')].map(b => b.textContent.trim()) : [],
-    notice: card?.querySelector('.card-notice:not([hidden])')?.textContent || '',
-    focus: focus ? (focus.dataset.card || focus.tagName.toLowerCase()) : null,
-    status: card ? '' : this.querySelector('.page-status-msg')?.innerText || '',
-    text: this.querySelector('.odos-panel')?.innerText || ''
-  };`);
-
-async function waitPanel(cdp, test, what) {
-  const deadline = Date.now() + 15_000;
-  let state;
-  do {
-    state = await readPanel(cdp);
-    if (state && test(state)) return state;
-    await pause(80);
-  } while (Date.now() < deadline);
-  throw new Error(`The panel did not show ${what}. It shows: ${JSON.stringify(state)}`);
-}
-const waitCard = (cdp, label) => waitPanel(cdp, s => s.card !== null && label.test(s.card), `a card for ${label}`);
-const waitSummary = (cdp, status) => waitPanel(cdp, s => s.card === null && status.test(s.status), `a summary saying ${status}`);
-
-/** A real click on something inside the panel: the pointer goes where the applicant's would. */
-async function clickInPanel(page, cdp, selector) {
-  const rect = await inPanel(cdp, `
-    const el = this.querySelector(arg);
-    if (!el) return null;
-    el.scrollIntoView({ block: 'nearest' });
-    const r = el.getBoundingClientRect();
-    return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;`, selector);
-  assert.ok(rect, `${selector} should be visible in the panel`);
-  await page.mouse.click(rect.x, rect.y);
-}
-
 async function installEmployer(page) {
   await page.evaluate(() => {
     const get = name => document.querySelector(`[data-test="${name}"]`);
@@ -133,14 +70,6 @@ async function installEmployer(page) {
   });
 }
 const saves = page => page.evaluate(() => window.employer.saves);
-
-/** Starts a fill the way the toolbar does. The reply only comes when the step ends, so it is not awaited. */
-async function startFill(worker, url) {
-  await worker.evaluate(async url => {
-    const [tab] = await chrome.tabs.query({ url });
-    chrome.tabs.sendMessage(tab.id, { type: 'RUN_ODOS' }).catch(() => {});
-  }, url);
-}
 
 async function open(context, n) {
   const page = await context.newPage();

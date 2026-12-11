@@ -634,7 +634,9 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
     emptyFields.push(field);
   };
 
-  for (const unit of confirm ? proposalUnits(fields) : fields.map(field => ({ fields: [field] } as ProposalUnit))) {
+  // Only the generic adapter records a field's canonical key at discovery; the address rule needs it everywhere.
+  const canonicalOf = (field: FormField) => field.canonical ?? mapElementToCanonical(field.element, { labelText: field.label }).canonical;
+  for (const unit of confirm ? proposalUnits(fields, canonicalOf) : fields.map(field => ({ fields: [field] } as ProposalUnit))) {
     if (cancelled) {
       unit.fields.forEach(markCancelled);
       continue;

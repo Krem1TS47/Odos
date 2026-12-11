@@ -20,8 +20,9 @@ const SECTION_TITLES = { education: 'Education', experience: 'Work experience', 
  *    line, city, state or province, postal code or country. `FormField` has no address-block
  *    identifier, so adjacency is the rule.
  * Uploads and questions Odos cannot answer stay single: they never share a card.
+ * `canonicalOf` lets the caller supply the key for adapters that do not set one at discovery.
  */
-export function proposalUnits(fields: FormField[]): ProposalUnit[] {
+export function proposalUnits(fields: FormField[], canonicalOf: (field: FormField) => string | undefined = f => f.canonical): ProposalUnit[] {
   const units: ProposalUnit[] = [];
   const rows = new Map<string, ProposalUnit>();
   let address: ProposalUnit | null = null;
@@ -37,7 +38,7 @@ export function proposalUnits(fields: FormField[]): ProposalUnit[] {
         units.push(row);
       }
       row.fields.push(field);
-    } else if (groupable && !field.repeatSection && field.canonical && ADDRESS_LINES.has(field.canonical)) {
+    } else if (groupable && !field.repeatSection && ADDRESS_LINES.has(canonicalOf(field) ?? '')) {
       if (!address) units.push(address = { fields: [], title: 'Address' });
       address.fields.push(field);
     } else {

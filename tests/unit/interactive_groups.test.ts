@@ -105,6 +105,16 @@ describe('Interactive fill: one card for a group', () => {
     expect(r.verifiedCount).toBe(7);
   });
 
+  it('groups the address for adapters that do not tag fields at discovery (Workday, Greenhouse, Lever, Ashby)', async () => {
+    document.body.innerHTML = ADDRESS;
+    const fields = discover();
+    for (const f of fields) delete f.canonical;
+    const asked: Proposal[] = [];
+    await executeAutofill(fields, { profile, answers: [], confirm: async (p) => { asked.push(p); return approve(p); } });
+    expect(asked.map((p) => p.fields.map((f) => f.id))).toEqual([['fn'], ['a1', 'ci', 'co', 'st', 'zip'], ['em']]);
+    expect(fields.find((f) => f.id === 'fn')!.canonical).not.toBe('address_line1');
+  });
+
   it('approving the group gives the same form and counts as a run with no cards', async () => {
     document.body.innerHTML = ADDRESS;
     const plain = await executeAutofill(discover(), { profile, answers: [] });
