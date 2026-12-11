@@ -12,6 +12,8 @@ export interface Proposal {
   /** Where each value came from; undefined when there is no value. */
   sources: (FillSource | undefined)[];
   kind: 'answer' | 'file';
+  /** Heading of a group card ("Work experience 2", "Address"). */
+  title?: string;
 }
 
 export type Decision =

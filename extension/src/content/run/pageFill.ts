@@ -162,6 +162,8 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
   const doc = input.doc ?? document;
   const root = () => input.adapter.applicationRoot?.(doc) || doc.body;
   let expandWorkday = input.adapter.id === 'workday' && !input.adapter.navigation.isFinalPage(doc);
+  // Group lines approved on a card but not yet written, because an earlier line replaced their control.
+  const carried = new Map<string, string>();
   for (let pass = 0; pass < 5; pass++) {
     if (formIsUpdating(root()) && !await waitForCondition(() => !formIsUpdating(root()), 3000, 100)) break;
     await waitForSettle(root(), 600, 3000);
@@ -171,8 +173,18 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
     }
     const added = inventory(page, input);
     const pending = [...added, ...page.fields.filter(f => f.statusReason === 'question_added' && !added.includes(f))];
+    // The inventory has pointed these questions at their new controls: write what was approved.
+    const owed = page.fields.filter(f => f.questionKey && carried.has(f.questionKey) && f.statusReason === 'control_replaced' &&
+      f.element.isConnected && !pending.includes(f));
+    for (const f of owed) {
+      f.status = undefined;
+      f.statusReason = undefined;
+    }
+    pending.push(...owed);
     if (!pending.length) break;
-    const result = await executeAutofill(pending, { ...input, adapterId: input.adapter.id });
+    const result = await executeAutofill(pending, { ...input, adapterId: input.adapter.id, carried });
+    // One attempt each: an approval that could not be used is not kept for a later pass.
+    carried.forEach((_, key) => { if (owed.some(f => f.questionKey === key)) carried.delete(key); });
     if (result.cancelled) {
       // Write nothing more: no further passes, which would ask about newly revealed questions.
       page.cancelled = true;

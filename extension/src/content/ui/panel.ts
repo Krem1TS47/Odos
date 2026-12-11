@@ -255,7 +255,7 @@ export class ReviewPanelController {
     const from = kind === 'file' ? 'From your saved documents' :
       value ? SOURCE_TEXT[source || ''] || '' : field.type === 'combobox' ? 'Odos has no saved answer. Choose one on the page.' : 'Odos has no saved answer for this.';
     return `<div class="card-line" data-line="${i}">
-      <${heading} class="field-title"${i === 0 ? ' id="review-heading" tabindex="-1"' : ''}>${kind === 'file' ? 'Attach: ' : ''}${label}</${heading}>
+      <${heading} class="field-title"${i === 0 && heading === 'h2' ? ' id="review-heading" tabindex="-1"' : ''}>${kind === 'file' ? 'Attach: ' : ''}${label}</${heading}>
       ${control}
       ${from ? `<p class="field-meta">${escapeHtml(from)}</p>` : ''}
       ${kind === 'answer' && field.type !== 'combobox' ? '<label class="card-remember" hidden><input type="checkbox" data-remember> Remember this answer</label>' : ''}
@@ -291,6 +291,7 @@ export class ReviewPanelController {
             <p class="question-kind ${required ? '' : 'optional-kind'}">${step}${card.rows ? '' : required ? ' · Required' : ' · Optional'}</p>
             ${card.rows ? `<h2 id="review-heading" tabindex="-1" class="field-title">${escapeHtml(card.rows)}</h2>
               <p class="field-meta">Odos presses the form’s Add button and then asks about each new line. The form decides how many appear.</p>` : ''}
+            ${fields.length > 1 ? `<h2 id="review-heading" tabindex="-1" class="field-title">${escapeHtml(card.proposal.title || 'These answers')}</h2>` : ''}
             ${fields.map((f, i) => this.cardLine(f, values[i], sources[i], i, fields.length === 1 ? 'h2' : 'h3')).join('')}
             ${picking ? '<p class="field-meta" role="status">Choose your answer on the page. Odos carries on once you have.</p>' : ''}
             <div class="fill-actions card-actions">
