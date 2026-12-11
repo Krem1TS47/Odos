@@ -1,8 +1,8 @@
 # Odos: Local-First Job Application Autofill
 
-Odos is a Manifest V3 Chrome extension that fills job applications from your own profile and answer bank, shows you what it did in a review panel, and logs every application locally. Nothing leaves your machine.
+Odos is a Manifest V3 Chrome extension that fills job applications from your own profile and answer bank, asks you before it enters each answer, shows you what it did in a review panel, and logs every application locally. Nothing leaves your machine.
 
-> **Safety:** Odos never clicks the final Submit button. It fills, you review, you submit.
+> **Safety:** Odos never clicks the final Submit button. It asks, you approve, you review, you submit.
 
 ---
 
@@ -99,15 +99,32 @@ Open **Review tools** in the review panel to see its `build <id>`. If it shows a
 
 1. Open the **application form itself** (the page with the inputs), not the job description.
 2. Open the Odos toolbar popup, check the role and employer, and select **Fill application**. The keyboard shortcut is **Alt+Shift+O**.
-3. Odos scans the active step, preserves existing answers, fills known fields and checks for questions revealed by those answers.
-4. The on-page panel lists changed answers and unfamiliar questions first. Select **Go to question** to focus the employer’s field. On supported fields, expand **Answer in Odos** to fill or remember an answer. Expand **View verified answers** to inspect answers already checked.
+3. Odos scans the active step and leaves existing answers alone. For every other question it shows a card in the on-page panel before it enters anything (see [Approving answers](#approving-answers)), then checks for questions revealed by those answers.
+4. When the step's cards are answered, the panel lists changed answers and unfamiliar questions first. Select **Go to question** to focus the employer’s field. On supported fields, expand **Answer in Odos** to fill or remember an answer. Expand **View verified answers** to inspect answers already checked.
 5. Review the form and use the employer’s **Submit** button. Odos updates your application to **Submitted** when it recognizes the employer’s confirmation, including after a same-site redirect. If the status stays at **Prefilled**, you can record the submission using **Already submitted? Record it** in the panel or update it in the dashboard.
 
 When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. Select **View application** in the marker or popup to open the matching record, including a manually logged applied link. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
 
+### Approving answers
+
+By default Odos asks before each answer. Nothing is written to the form until you decide.
+
+- **A card per question.** The card shows the question, the answer Odos would enter and where it came from (your profile, a saved answer). **Approve** enters it, **Skip** leaves the field alone. Enter approves and Esc skips while the panel has focus.
+- **Change it first.** Edit the value in the card and approve; your version is entered. Tick **Remember this answer** to reuse it next time. A question with no saved answer opens with an empty box: type an answer and select **Fill**, or skip it.
+- **Lists.** A list question shows the form's own choices. For a custom dropdown Odos cannot edit from the panel, select **Choose on the page**, pick in the employer's control, and Odos carries on.
+- **Groups.** An address block, a job or a school is one card with a line per question. Leave a line empty to skip just that line.
+- **Rows.** Before Odos presses a form's **Add** button for work experience, education or websites, it asks. **Don't add** leaves the section as it is.
+- **Files.** Odos asks before attaching a saved résumé or cover letter.
+- **You stay in control of the page.** Typing on the form while a card waits is kept. Pressing the employer's **Submit** or **Next** while a card waits stops the questions and holds the press; the panel says why, and **Recheck answers** or **Continue** asks the rest. Closing the panel stops the run.
+- **The next step is your call.** On step-by-step applications Odos stops when a step's questions are answered. Select **Continue** in the panel, or use the employer's own **Next** button; Odos then asks about the next step.
+
+The small character beside the Odos name turns while a card is waiting, and its bubble repeats the card's question.
+
+To have Odos fill a page first and show you afterwards, choose **Fill the page, then show me what was entered** in **Dashboard → Settings → How Odos fills**. The rest of this section describes that mode where it differs.
+
 ### Multi-page applications
 
-On step-by-step applications (Workday, and wizards on other sites), Odos fills a page, clicks **Next** / **Save and Continue**, and fills the next one, under one application record. The panel shows the page number and step name. Odos stops, and tells you why, when:
+On step-by-step applications (Workday, and wizards on other sites), Odos works through the pages under one application record, and the panel shows the page number and step name. When it asks before each answer, it stays on a step until you select **Continue** or the employer's **Next**. In fill-then-review mode it fills a page, clicks **Next** / **Save and Continue**, and fills the next one. Odos stops, and tells you why, when:
 
 | Stop | What to do |
 |---|---|
@@ -119,7 +136,7 @@ On step-by-step applications (Workday, and wizards on other sites), Odos fills a
 | The Next button submits the page to the server | Click Next yourself. Odos fills the next page automatically when it loads |
 | Page limit reached | **Continue** to keep going |
 
-Turn automatic page advance off, or change the page limit, in **Dashboard → Settings → Multi-page applications**. Closing the panel stops a run.
+Turn automatic page advance off, or change the page limit, in **Dashboard → Settings → Multi-page applications**. Automatic page advance applies to fill-then-review mode only. Closing the panel stops a run.
 
 ### Greenhouse, Lever and Ashby
 
@@ -137,9 +154,10 @@ On a careers site outside the built-in list, **Try autofill** checks the tab for
 
 ## 5. Teaching Odos new answers
 
-Odos learns from answers you give, in three ways:
+Odos learns from answers you give, in four ways:
 
 - **On the page:** answer a question Odos left blank (or fix one marked "to check"). The panel shows **Remember for next time?** with that question and your answer. Click ✓ to save, ✕ to ignore.
+- **On a card:** change or type an answer, tick **Remember this answer**, and approve. If the answer cannot be saved, the card says so; it is still entered on the form.
 - **In the panel:** expand **Answer in Odos**, choose where to reuse the answer, and select **Fill & remember**.
 - **On submit:** the saved submission receipt lets you select hand-entered answers to remember. If the panel was closed when the confirmation page appeared, those answers are saved as drafts with autofill off.
 

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { clickInPanel, pause, readPanel, startFill, waitCard, waitPanel, waitSummary } from './lib/panel.mjs';
+import { clickInPanel, readPanel, startFill, waitCard, waitPanel, waitSummary } from './lib/panel.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const url = 'https://odosfixture.wd1.myworkdayjobs.com/External/job/Analyst_R200/apply';
@@ -102,9 +102,7 @@ async function setUpApplicant(context, worker) {
     }
     await page.getByRole('button', { name: 'Save changes' }).click();
     await page.getByText('Profile saved successfully').waitFor();
-    await page.getByRole('link', { name: 'Settings', exact: true }).click();
-    await page.getByLabel('Ask me before each answer').check();
-    await pause(300);
+    // No fill mode is chosen: this flow runs on a fresh install's default.
   } finally {
     await page.close();
   }

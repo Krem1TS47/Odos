@@ -18,8 +18,8 @@ export interface OdosSettings {
 }
 
 export const DEFAULT_SETTINGS: OdosSettings = {
-  // Stays `review` until interactive fill is complete; the rollout's last phase switches it.
-  fillMode: 'review',
+  // Asking first is the default. A stored setting without `fillMode` (saved before it existed) reads as this too.
+  fillMode: 'interactive',
   autoAdvancePages: true,
   maxPagesPerRun: 12
 };

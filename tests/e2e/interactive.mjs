@@ -37,15 +37,24 @@ async function setUpApplicant(context, worker) {
     await page.getByRole('button', { name: 'Edit ' + skills.question }).waitFor();
 
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    // Asking first is the default on a fresh install. The other mode can be chosen and is kept; then back.
     const ask = page.getByLabel('Ask me before each answer');
-    assert.equal(await ask.isChecked(), false, 'fill-then-review must stay the default until the rollout ends');
+    await assert.doesNotReject(page.waitForFunction(() =>
+      [...document.querySelectorAll('input[name="fill-mode"]')].some(radio => radio.checked && radio.closest('label').textContent.includes('Ask me'))),
+      'asking before each answer should be the default');
+    const review = page.getByLabel('Fill the page, then show me what was entered');
+    await review.check();
+    await page.reload();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await assert.doesNotReject(page.waitForFunction(() =>
+      [...document.querySelectorAll('input[name="fill-mode"]')].some(radio => radio.checked && radio.closest('label').textContent.includes('Fill the page'))));
     await ask.check();
     await page.reload();
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Ask me before each answer').waitFor();
     await assert.doesNotReject(page.waitForFunction(() =>
       [...document.querySelectorAll('input[name="fill-mode"]')].some(radio => radio.checked && radio.closest('label').textContent.includes('Ask me'))));
-    console.log('PASS settings: "Ask me before each answer" chosen in the Hub and kept across a reload.');
+    console.log('PASS settings: "Ask me before each answer" is the default; the other mode and the switch back are each kept across a reload.');
   } finally {
     await page.close();
   }

@@ -72,20 +72,10 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
             <Layers className="h-4 w-4 text-foreground" /> How Odos fills
           </CardTitle>
           <CardDescription className="text-xs">
-            Choose whether Odos fills a page and then shows you what it entered, or asks you before each answer. When asked, you approve, change or skip each answer, and Odos moves to the next step only when you say so.
+            Choose whether Odos asks you before each answer, or fills a page and then shows you what it entered. When asked, you approve, change or skip each answer, and Odos moves to the next step only when you say so.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
-            <input
-              type="radio"
-              name="fill-mode"
-              checked={settings.fillMode === 'review'}
-              onChange={() => updateSettings({ fillMode: 'review' })}
-              className="h-4 w-4 border-input"
-            />
-            Fill the page, then show me what was entered
-          </label>
           <label className="flex items-center gap-2 text-xs cursor-pointer">
             <input
               type="radio"
@@ -95,6 +85,16 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
               className="h-4 w-4 border-input"
             />
             Ask me before each answer
+          </label>
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="radio"
+              name="fill-mode"
+              checked={settings.fillMode === 'review'}
+              onChange={() => updateSettings({ fillMode: 'review' })}
+              className="h-4 w-4 border-input"
+            />
+            Fill the page, then show me what was entered
           </label>
         </CardContent>
       </Card>
@@ -117,7 +117,7 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
               onChange={(e) => updateSettings({ autoAdvancePages: e.target.checked })}
               className="h-4 w-4 rounded border-input"
             />
-            Continue to the next page automatically
+            Continue to the next page automatically (when Odos fills first)
           </label>
           <label className="flex items-center gap-2 text-xs">
             Stop after

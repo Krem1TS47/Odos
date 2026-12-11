@@ -4,6 +4,9 @@ import { ReviewPanelController } from '../../extension/src/content/ui/panel';
 import { ProfileSchema } from '../../extension/src/core/models';
 import { DEFAULT_SETTINGS } from '../../extension/src/core/settings';
 
+/** These runs exercise fill-then-review, which is no longer the default. */
+const REVIEW_SETTINGS = { ...DEFAULT_SETTINGS, fillMode: 'review' as const };
+
 let run: ApplicationRun;
 let panel: ShadowRoot;
 class Review extends ReviewPanelController {
@@ -23,7 +26,7 @@ function setup(content: string, onArm?: () => void) {
   next.addEventListener('click', advance);
   const profile = ProfileSchema.parse({ contact: { firstName: 'Ada' } });
   vi.mocked(chrome.runtime.sendMessage as any).mockImplementation(async (m: any) => {
-    if (m.type === 'GET_PAGE_DATA') return { success: true, data: { profile, answers: [], settings: DEFAULT_SETTINGS } };
+    if (m.type === 'GET_PAGE_DATA') return { success: true, data: { profile, answers: [], settings: REVIEW_SETTINGS } };
     if (m.type === 'LOG_PREFILLED_APPLICATION') return { success: true, data: { job: { id: 'job', company: 'Example' }, application: { id: 'app', jobId: 'job' } } };
     if (m.type === 'ARM_CONTINUATION') onArm?.();
     return { success: true, data: {} };

@@ -15,6 +15,9 @@ import { GenericAdapter } from '../../extension/src/content/adapters/generic';
 import { ApplicationRun, decideNextStep, PageRecord } from '../../extension/src/content/run/applicationRun';
 import { DEFAULT_PROFILE, ProfileSchema } from '../../extension/src/core/models';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../extension/src/core/settings';
+
+/** These runs exercise fill-then-review, which is no longer the default. */
+const REVIEW_SETTINGS = { ...DEFAULT_SETTINGS, fillMode: 'review' as const };
 import { FormField } from '../../extension/src/content/adapters/types';
 
 const profile = ProfileSchema.parse({
@@ -145,10 +148,11 @@ describe('decideNextStep', () => {
     expect(normalizeSettings({ autoAdvancePages: false, maxPagesPerRun: 999 })).toEqual({ ...DEFAULT_SETTINGS, autoAdvancePages: false });
   });
 
-  it('fill mode defaults to review for settings saved before it existed, and keeps a valid choice', () => {
-    expect(normalizeSettings({ autoAdvancePages: true, maxPagesPerRun: 12 }).fillMode).toBe('review');
-    expect(normalizeSettings({ fillMode: 'interactive' }).fillMode).toBe('interactive');
-    expect(normalizeSettings({ fillMode: 'everything' }).fillMode).toBe('review');
+  it('asking first is the default, also for settings saved before the choice existed, and a valid choice is kept', () => {
+    expect(DEFAULT_SETTINGS.fillMode).toBe('interactive');
+    expect(normalizeSettings({ autoAdvancePages: true, maxPagesPerRun: 12 }).fillMode).toBe('interactive');
+    expect(normalizeSettings({ fillMode: 'review' }).fillMode).toBe('review');
+    expect(normalizeSettings({ fillMode: 'everything' }).fillMode).toBe('interactive');
   });
 });
 
@@ -201,7 +205,7 @@ function mockBackground(overrides: Record<string, unknown> = {}) {
     if (msg.type in overrides) return { success: true, data: overrides[msg.type] };
     switch (msg.type) {
       case 'GET_PAGE_DATA':
-        return { success: true, data: { profile, answers: [], settings: DEFAULT_SETTINGS } };
+        return { success: true, data: { profile, answers: [], settings: REVIEW_SETTINGS } };
       case 'LOG_PREFILLED_APPLICATION':
         return {
           success: true,
@@ -303,7 +307,7 @@ describe('Choosing which set of details an application uses', () => {
   it('asks before typing anything, suggests without choosing, and fills from the set the applicant picks', async () => {
     const wizard = mountWizard();
     const sent = mockBackground({
-      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: DEFAULT_SETTINGS },
+      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS },
       LOG_PREFILLED_APPLICATION: { job, application, isDuplicate: false },
       SET_APPLICATION_PROFILE_SET: { application: { ...application, profileSetId: 'canada' } }
     });
@@ -333,7 +337,7 @@ describe('Choosing which set of details an application uses', () => {
   it('answers country-specific questions from the chosen set and does not ask again on a later run', async () => {
     mountWizard({ requireUnknown: true });
     const sent = mockBackground({
-      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: DEFAULT_SETTINGS },
+      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS },
       LOG_PREFILLED_APPLICATION: { job, application: { ...application, profileSetId: 'canada' }, isDuplicate: true }
     });
     const run = new ApplicationRun(ReviewPanelController);
@@ -347,7 +351,7 @@ describe('Choosing which set of details an application uses', () => {
   it('replaces the answers that came from the old set when the applicant changes it on a step', async () => {
     mountWizard({ requireUnknown: true });
     const sent = mockBackground({
-      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: DEFAULT_SETTINGS },
+      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS },
       LOG_PREFILLED_APPLICATION: { job, application: { ...application, profileSetId: 'primary' }, isDuplicate: true },
       SET_APPLICATION_PROFILE_SET: { application: { ...application, profileSetId: 'canada' } }
     });
@@ -371,7 +375,7 @@ describe('Choosing which set of details an application uses', () => {
 
   it('stops without filling when the applicant closes the question', async () => {
     mountWizard();
-    mockBackground({ GET_PAGE_DATA: { profile: twoSets, answers: [], settings: DEFAULT_SETTINGS }, LOG_PREFILLED_APPLICATION: { job, application, isDuplicate: false } });
+    mockBackground({ GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS }, LOG_PREFILLED_APPLICATION: { job, application, isDuplicate: false } });
     const run = new ApplicationRun(ReviewPanelController);
     const finished = run.start();
     await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice]')).toBeTruthy());

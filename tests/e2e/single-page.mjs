@@ -64,6 +64,12 @@ async function setUpApplicant(context, worker) {
     await page.getByRole('link', { name: 'Profile', exact: true }).click();
     assert.equal(await email.inputValue(), contact.email);
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    // These flows cover fill-then-review, which is no longer the default.
+    await page.getByLabel('Fill the page, then show me what was entered').check();
+    await page.reload();
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('input[name="fill-mode"]')].some(radio => radio.checked && radio.closest('label').textContent.includes('Fill the page')));
     const downloadEvent = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export All Data (JSON)' }).click();
     const download = await downloadEvent;
