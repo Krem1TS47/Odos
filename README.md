@@ -118,7 +118,7 @@ By default Odos asks before each answer. Nothing is written to the form until yo
 - **You stay in control of the page.** Typing on the form while a card waits is kept. Pressing the employer's **Submit** or **Next** while a card waits stops the questions and holds the press; the panel says why, and **Recheck answers** or **Continue** asks the rest. Closing the panel stops the run.
 - **The next step is your call.** On step-by-step applications Odos stops when a step's questions are answered. Select **Continue** in the panel, or use the employer's own **Next** button; Odos then asks about the next step.
 
-The small character beside the Odos name turns while a card is waiting, and its bubble repeats the card's question.
+The small character beside the Odos name stands still while a card is waiting, with the card's question in its bubble, and turns while Odos is filling.
 
 To have Odos fill a page first and show you afterwards, choose **Fill the page, then show me what was entered** in **Dashboard → Settings → How Odos fills**. The rest of this section describes that mode where it differs.
 

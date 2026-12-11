@@ -90,9 +90,9 @@ export const PANEL_CSS = theme + `
     position: absolute; inset: 6px; border-radius: 50%;
     background: radial-gradient(circle at 32% 47%, #fff 0 1.2px, #fff0 1.6px), radial-gradient(circle at 68% 47%, #fff 0 1.2px, #fff0 1.6px), currentColor;
   }
-  .odos-character[data-state="idle"] { opacity: .7; }
-  .odos-character[data-state="asking"] span { animation: odos-character-turn 16s linear infinite; }
-  .odos-character[data-state="asking"] i { animation: odos-character-nod 3.2s ease-in-out infinite; }
+  /* Asking is the plain mark, standing still: the card is the thing to look at. Idle is Odos at work. */
+  .odos-character[data-state="idle"] span { animation: odos-character-turn 16s linear infinite; }
+  .odos-character[data-state="idle"] i { animation: odos-character-nod 3.2s ease-in-out infinite; }
   .odos-character[data-state="done"] span { animation: odos-character-pop .5s ease-out 1; }
   .odos-character[data-state="done"] i {
     background: linear-gradient(#fff, #fff) 22% 47% / 3px 1.2px no-repeat, linear-gradient(#fff, #fff) 78% 47% / 3px 1.2px no-repeat, currentColor;

@@ -114,7 +114,10 @@ describe('Review panel: the character', () => {
   it('is drawn and moved by CSS alone, and stands still when reduced motion is asked for', () => {
     expect(PANEL_CSS).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.odos-character span, \.odos-character i \{ animation: none !important; \} \}/);
     expect(PANEL_CSS).toMatch(/@media \(forced-colors: active\) \{[^}]*\}[^}]*\}?\s*\.odos-character \{ display: none; \}/);
-    for (const state of ['idle', 'asking', 'done', 'problem']) expect(PANEL_CSS).toContain(`.odos-character[data-state="${state}"]`);
+    for (const state of ['idle', 'done', 'problem']) expect(PANEL_CSS).toContain(`.odos-character[data-state="${state}"]`);
+    // Asking is the plain mark: still, in the normal colour. Only working (idle) moves continuously.
+    expect(PANEL_CSS).not.toContain('.odos-character[data-state="asking"]');
+    expect(PANEL_CSS).toMatch(/\[data-state="idle"\] span \{ animation: odos-character-turn/);
     const { shadow } = open();
     expect(shadow.querySelector('.odos-character')!.querySelector('img, svg, canvas, script')).toBeNull();
   });
