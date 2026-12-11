@@ -25,7 +25,7 @@ import { AtsAdapter, FormField } from '../adapters/types';
 import { findMatchingAdapter } from '../adapters';
 import { attachApplicationDocument, fillFieldWithValue } from '../autofillEngine';
 import type { ReviewPanelController, PageStatus } from '../ui/panel';
-import type { Decision as CardDecision, Proposal } from '../proposal';
+import type { Decision as CardDecision, Proposal, RowPlan } from '../proposal';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
 import { resolveCanonicalValue, resolveDictionaryHint } from '../../core/fieldSchema';
@@ -174,6 +174,8 @@ export class ApplicationRun {
   /** The applicant's last trusted key press since the previous card was in the form (E2 focus rule). */
   private typedInForm = false;
   private stopWatchingTyping?: () => void;
+  /** The step (by page signature) on which the applicant said not to add rows. */
+  private rowsDeclinedOn?: string;
 
   private get interactive(): boolean {
     return this.data.settings.fillMode === 'interactive';
@@ -423,16 +425,13 @@ export class ApplicationRun {
       documents: this.documents,
       resumeFile: this.documents.resume || null,
       semanticMatch: semanticMatch,
-      confirm: this.interactive ? (proposal: Proposal) => this.confirmCard(proposal) : undefined
+      confirm: this.interactive ? (proposal: Proposal) => this.confirmCard(proposal) : undefined,
+      confirmRows: this.interactive ? (plan: RowPlan) => this.confirmRows(plan) : undefined
     };
   }
 
-  /**
-   * Interactive fill: the engine calls this after it has looked an answer up and before it
-   * writes. The run waits here for as long as the applicant takes.
-   */
-  private async confirmCard(proposal: Proposal): Promise<CardDecision> {
-    if (this.cancelled || this.interrupted || this.pageChanged || !this.panel) return { action: 'cancel' };
+  /** Shows something that waits for the applicant, for as long as they take. */
+  private async awaitApplicant<T>(show: (focus: boolean) => Promise<T>): Promise<T> {
     // A pick on the page while a card waits must not also be offered for saving.
     this.stopLearning?.();
     this.stopLearning = null;
@@ -445,15 +444,33 @@ export class ApplicationRun {
       this.pageChanged = true;
       this.panel?.cancelCard();
     }, 400);
-    let decision: CardDecision;
     this.awaitingCard = true;
     try {
-      decision = await this.panel.propose(proposal, { focus: !this.typedInForm });
+      return await show(!this.typedInForm);
     } finally {
       this.awaitingCard = false;
       this.typedInForm = false;
       clearInterval(watcher);
     }
+  }
+
+  /** Interactive fill: asked before the form's Add button is pressed. A "no" holds for the step. */
+  private async confirmRows(plan: RowPlan): Promise<boolean> {
+    if (this.cancelled || this.interrupted || this.pageChanged || !this.panel) return false;
+    const step = this.adapter.navigation.pageSignature(document);
+    if (this.rowsDeclinedOn === step) return false;
+    const answer = await this.awaitApplicant(focus => this.panel!.proposeRows(plan, { focus }));
+    if (answer === false) this.rowsDeclinedOn = step;
+    return answer === true;
+  }
+
+  /**
+   * Interactive fill: the engine calls this after it has looked an answer up and before it
+   * writes. The run waits here for as long as the applicant takes.
+   */
+  private async confirmCard(proposal: Proposal): Promise<CardDecision> {
+    if (this.cancelled || this.interrupted || this.pageChanged || !this.panel) return { action: 'cancel' };
+    const decision = await this.awaitApplicant(focus => this.panel!.propose(proposal, { focus }));
     if (decision.action === 'cancel') return decision;
     const counts = this.cardCounts;
     if (proposal.fields.some(f => !f.element.isConnected)) counts.dropped++;

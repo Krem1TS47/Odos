@@ -227,6 +227,27 @@ export async function triggerAdditionsForSection(
 }
 
 /**
+ * How many rows `processDynamicAdditions` would try to add, without pressing anything. These are
+ * upper bounds: a form can refuse a row, and the adding stops there.
+ */
+export function planDynamicAdditions(doc: ParentNode, profile: Profile): { education: number; experience: number; websites: number } {
+  const missing = (type: RepeatableSectionConfig['type'], target: number): number => {
+    if (target <= 0) return 0;
+    for (const cfg of REPEATABLE_CONFIGS.filter((c) => c.type === type)) {
+      if (!isSectionCountable(doc, cfg)) continue;
+      const short = target - countExistingItems(doc, cfg);
+      if (short > 0 && findAddButton(doc, cfg)) return short;
+    }
+    return 0;
+  };
+  return {
+    education: missing('education', (profile.education || []).length),
+    experience: missing('experience', (profile.experience || []).length),
+    websites: missing('website', [profile.contact.linkedin, profile.contact.github, profile.contact.website].filter(Boolean).length)
+  };
+}
+
+/**
  * Scans document for supported repeatable sections and triggers additions
  * based on user's profile contents (education, experience, websites).
  */

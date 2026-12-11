@@ -10,7 +10,7 @@ import { roleForUpload, documentRoleLabel, documentForRole } from '../../core/ap
 import { hasAnswer, readFieldValue, type ManualEdit } from '../run/fieldValues';
 import { manualStateReadable } from '../adapters/questionInventory';
 import { scopeForQuestion, type AnswerContext, type AnswerScopeKind } from '../../core/answerPolicy';
-import type { Decision, Proposal } from '../proposal';
+import type { Decision, Proposal, RowPlan } from '../proposal';
 
 export type { ManualEdit };
 
@@ -95,6 +95,8 @@ interface WaitingCard {
   /** The applicant chose to answer a custom dropdown on the page; holds the value it had then. */
   picking?: string;
   rendered?: boolean;
+  /** A card about adding rows rather than about an answer: its question, already worded. */
+  rows?: string;
   resolve: (decision: Decision) => void;
 }
 
@@ -202,6 +204,27 @@ export class ReviewPanelController {
     });
   }
 
+  /**
+   * Interactive fill: asks before Odos presses the form's Add button. True to add, false to
+   * leave the section as it is, null when the card was withdrawn or the panel closed.
+   */
+  proposeRows(plan: RowPlan, opts: { focus?: boolean } = {}): Promise<boolean | null> {
+    this.assertNothingWaiting();
+    const part = (n: number, one: string, many: string) => n > 0 ? `up to ${n} ${n === 1 ? one : many}` : '';
+    const parts = [part(plan.experience, 'work experience entry', 'work experience entries'),
+      part(plan.education, 'education entry', 'education entries'), part(plan.websites, 'website', 'websites')].filter(Boolean);
+    const rows = `Add ${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]}?`;
+    return new Promise(resolve => {
+      this.card = {
+        proposal: { fields: [], values: [], sources: [], kind: 'answer' }, rows, number: ++this.cardNumber, focus: opts.focus !== false,
+        resolve: decision => resolve(decision.action === 'cancel' ? null : decision.action === 'fill')
+      };
+      this.isExpanded = true;
+      if (!this.host) this.render();
+      else this.updateUI();
+    });
+  }
+
   /** The run withdraws a waiting card: the page changed, or the applicant pressed Submit or Next. */
   cancelCard(): void {
     this.resolveCard({ action: 'cancel' });
@@ -248,7 +271,7 @@ export class ReviewPanelController {
     const custom = fields.length === 1 && fields[0].type === 'combobox' && kind === 'answer';
     const hasValue = values.some(Boolean);
     const required = fields.some(f => f.required);
-    const primary = kind === 'file' ? 'Attach' : custom && !hasValue ? '' : hasValue ? 'Approve' : 'Fill';
+    const primary = card.rows ? 'Add' : kind === 'file' ? 'Attach' : custom && !hasValue ? '' : hasValue ? 'Approve' : 'Fill';
     const picking = card.picking !== undefined;
     this.shadow!.innerHTML = `
       <style>${PANEL_CSS}</style>
@@ -265,13 +288,15 @@ export class ReviewPanelController {
         <div id="panel-content">
           <div class="odos-body proposal-card">
             <p class="card-notice" role="status" ${this.notice ? '' : 'hidden'}>${escapeHtml(this.notice)}</p>
-            <p class="question-kind ${required ? '' : 'optional-kind'}">${step} · ${required ? 'Required' : 'Optional'}</p>
+            <p class="question-kind ${required ? '' : 'optional-kind'}">${step}${card.rows ? '' : required ? ' · Required' : ' · Optional'}</p>
+            ${card.rows ? `<h2 id="review-heading" tabindex="-1" class="field-title">${escapeHtml(card.rows)}</h2>
+              <p class="field-meta">Odos presses the form’s Add button and then asks about each new line. The form decides how many appear.</p>` : ''}
             ${fields.map((f, i) => this.cardLine(f, values[i], sources[i], i, fields.length === 1 ? 'h2' : 'h3')).join('')}
             ${picking ? '<p class="field-meta" role="status">Choose your answer on the page. Odos carries on once you have.</p>' : ''}
             <div class="fill-actions card-actions">
               ${primary && !picking ? `<button type="button" data-card="approve">${primary}</button>` : ''}
               ${custom && !hasValue && !picking ? '<button type="button" data-card="pick">Choose on the page</button>' : ''}
-              <button type="button" class="secondary" data-card="skip">Skip</button>
+              <button type="button" class="secondary" data-card="skip">${card.rows ? 'Don’t add' : 'Skip'}</button>
             </div>
             ${custom && hasValue && !picking ? '<button type="button" class="text-btn" data-card="pick">Choose a different one on the page</button>' : ''}
           </div>
@@ -307,7 +332,7 @@ export class ReviewPanelController {
     const approve = () => {
       const filled = fields.map((_, i) => valueOf(i));
       // Approving an answer with nothing in it is leaving the question alone.
-      if (kind === 'answer' && filled.every(value => !value)) return this.resolveCard({ action: 'skip' });
+      if (!card.rows && kind === 'answer' && filled.every(value => !value)) return this.resolveCard({ action: 'skip' });
       this.resolveCard({ action: 'fill', values: filled, remember: fields.map((_, i) => {
         const box = remembered(i);
         return Boolean(box?.checked && !box.parentElement!.hidden);
@@ -334,7 +359,7 @@ export class ReviewPanelController {
         approve();
       }
     });
-    this.revealOnPage(fields[0]);
+    if (fields[0]) this.revealOnPage(fields[0]);
     if (card.focus) {
       const first = !hasValue && controls[0] || panel.querySelector<HTMLElement>('[data-card]');
       first?.focus({ preventScroll: true });

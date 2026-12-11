@@ -1,8 +1,8 @@
 import { AtsAdapter, FormField } from '../adapters/types';
 import { executeAutofill, FillResult } from '../autofillEngine';
-import type { ConfirmFn } from '../proposal';
+import type { ConfirmFn, ConfirmRowsFn } from '../proposal';
 import { captureFieldSnapshot, FieldSnapshot } from '../../core/filler';
-import { processDynamicAdditions } from '../../core/repeatableManager';
+import { planDynamicAdditions, processDynamicAdditions } from '../../core/repeatableManager';
 import { bindRepeatRows } from '../../core/repeatRowIdentity';
 import { isElementVisible, waitForCondition, waitForSettle } from '../../core/dom';
 import { Application, DocumentRole, Profile, StoredAnswer } from '../../core/models';
@@ -24,6 +24,8 @@ export interface PageFillInput {
   doc?: Document;
   /** Interactive fill: asked before each answer is written. */
   confirm?: ConfirmFn;
+  /** Interactive fill: asked before the form's Add button is pressed. */
+  confirmRows?: ConfirmRowsFn;
 }
 
 export interface PageFillResult extends FillResult {
@@ -165,7 +167,7 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
     await waitForSettle(root(), 600, 3000);
     if (expandWorkday) {
       expandWorkday = false;
-      await addProfileRows(root(), input.profile);
+      await addProfileRows(root(), input.profile, input.confirmRows);
     }
     const added = inventory(page, input);
     const pending = [...added, ...page.fields.filter(f => f.statusReason === 'question_added' && !added.includes(f))];
@@ -180,8 +182,13 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
   checkBeforeNext(page, input);
 }
 
-async function addProfileRows(root: ParentNode, profile: Profile) {
+async function addProfileRows(root: ParentNode, profile: Profile, confirmRows?: ConfirmRowsFn) {
   try {
+    if (confirmRows) {
+      const plan = planDynamicAdditions(root, profile);
+      if (!plan.education && !plan.experience && !plan.websites) return;
+      if (!await confirmRows(plan)) return;
+    }
     await processDynamicAdditions(root, profile);
   } catch (err) {
     console.warn('[Odos] Dynamic additions error:', err);
@@ -192,7 +199,7 @@ export async function fillCurrentPage(input: PageFillInput): Promise<PageFillRes
   const doc = input.doc ?? document;
   const page = emptyPage();
   if (input.adapter.id === 'workday' && input.adapter.navigation.isFinalPage(doc)) return page;
-  if (input.adapter.id !== 'workday') await addProfileRows(input.adapter.applicationRoot?.(doc) || doc, input.profile);
+  if (input.adapter.id !== 'workday') await addProfileRows(input.adapter.applicationRoot?.(doc) || doc, input.profile, input.confirmRows);
   await refreshCurrentPage(page, input);
   return page;
 }

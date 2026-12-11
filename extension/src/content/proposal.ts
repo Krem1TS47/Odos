@@ -23,3 +23,9 @@ export type Decision =
   | { action: 'cancel' };
 
 export type ConfirmFn = (proposal: Proposal) => Promise<Decision>;
+
+/** How many rows Odos would add to each repeatable section, at most: the form decides how many appear. */
+export interface RowPlan { education: number; experience: number; websites: number }
+
+/** Asked before Odos presses a form's Add button. False: no rows are added. */
+export type ConfirmRowsFn = (plan: RowPlan) => Promise<boolean>;
