@@ -56,7 +56,7 @@ describe('Review panel: proposal card (interactive fill)', () => {
     expect(shadow.querySelector('.field-meta')!.textContent).toBe('From your profile');
     expect(shadow.querySelector<HTMLElement>('.card-remember')!.hidden).toBe(true);
     expect(shadow.activeElement?.textContent).toBe('Approve');
-    expect(shadow.querySelector('.odos-character')!.childNodes.length).toBe(0);
+    expect(shadow.querySelector<HTMLElement>('.odos-character')!.dataset.state).toBe('asking');
 
     press('approve');
     expect(await decision).toEqual({ action: 'fill', values: ['Toronto'], remember: [false] });

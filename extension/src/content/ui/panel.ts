@@ -107,6 +107,27 @@ export interface PanelQuestion {
   choices: Array<{ id: string; label: string; detail?: string; suggested?: boolean }>;
 }
 
+type CharacterState = 'idle' | 'asking' | 'done' | 'problem';
+
+/** The header character: a small plum spark (eight rounded rays) with a face. Decoration only; CSS draws and moves it. */
+const character = (state: CharacterState) => `<span class="odos-character" data-state="${state}" aria-hidden="true"><span><b></b><b></b><b></b><b></b></span><i></i></span>`;
+
+/** What the character "says": the card's own question, never a comment on the answer. */
+export function bubbleText({ fields, values, kind, title }: Proposal): string {
+  if (fields.length > 1) return `${title || 'These answers'}: all correct?`;
+  // Two short lines at most, and the proposed value is the part that must stay readable.
+  const short = (text: string, max: number) => {
+    if (text.length <= max) return text;
+    const cut = text.slice(0, max - 1);
+    // Cut between words where there are any.
+    return (/\s/.test(text[max - 1]) || !/\s/.test(cut) ? cut : cut.replace(/\s+\S*$/, '')).trimEnd() + '…';
+  };
+  const label = short((fields[0].label || fields[0].name || 'This question').replace(/[\s?:*]+$/, ''), values[0] ? 44 : 70);
+  const value = values[0] && short(values[0], 30);
+  if (kind === 'file') return `${label}: attach ${value}?`;
+  return value ? `${label}: ${value}?` : `${label}?`;
+}
+
 export class ReviewPanelController {
   private host: HTMLElement | null = null;
   private shadow: ShadowRoot | null = null;
@@ -273,13 +294,14 @@ export class ReviewPanelController {
     const required = fields.some(f => f.required);
     const primary = card.rows ? 'Add' : kind === 'file' ? 'Attach' : custom && !hasValue ? '' : hasValue ? 'Approve' : 'Fill';
     const picking = card.picking !== undefined;
+    const bubble = card.rows || bubbleText(card.proposal);
     this.shadow!.innerHTML = `
       <style>${PANEL_CSS}</style>
       <aside class="odos-panel" aria-label="Odos application review">
         <header class="odos-header">
           <span class="odos-wordmark">Odos</span>
-          <span class="odos-character" data-state="asking" aria-hidden="true"></span>
-          <span class="panel-context" data-step="${step}" data-summary="${step}: waiting for you">${step}</span>
+          ${character('asking')}
+          <span class="panel-context odos-bubble" aria-hidden="true" data-step="${escapeHtml(bubble)}" data-summary="${step}: waiting for you">${escapeHtml(bubble)}</span>
           <div class="header-actions">
             <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
             <button type="button" class="icon-btn" id="btn-close-panel" aria-label="Close review and stop Odos" title="Close review and stop Odos">&times;</button>
@@ -401,6 +423,7 @@ export class ReviewPanelController {
       <aside class="odos-panel" aria-label="Odos application review">
         <header class="odos-header">
           <span class="odos-wordmark">Odos</span>
+          ${character('asking')}
           <span class="panel-context" data-step="Before filling" data-summary="${escapeHtml(title)}">Before filling</span>
           <div class="header-actions">
             <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
@@ -545,6 +568,7 @@ export class ReviewPanelController {
       <aside class="odos-panel" aria-label="Odos application review">
         <header class="odos-header">
           <span class="odos-wordmark">Odos</span>
+          ${character(reviewCount ? 'problem' : 'done')}
           <span class="panel-context" data-step="${escapeHtml(step)}" data-summary="${escapeHtml(heading)}">${escapeHtml(step)}</span>
           <div class="header-actions">
             <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>
@@ -608,6 +632,7 @@ export class ReviewPanelController {
       <aside class="odos-panel" aria-label="Odos application review" aria-busy="true">
         <header class="odos-header">
           <span class="odos-wordmark">Odos</span>
+          ${character('idle')}
           <span class="panel-context" data-step="${escapeHtml(step)}" data-summary="Working…">${escapeHtml(step)}</span>
           <div class="header-actions">
             <button type="button" class="icon-btn" id="btn-toggle-expand" aria-controls="panel-content"></button>

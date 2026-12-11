@@ -44,7 +44,7 @@ export const PANEL_CSS = theme + `
     padding: 10px 12px 10px 18px; background: var(--odos-paper);
     border-block-end: 1px solid var(--odos-rule);
   }
-  .odos-wordmark { color: var(--odos-rail); font: 26px/1.1 var(--odos-serif); letter-spacing: -.055em; }
+  .odos-wordmark { flex: none; color: var(--odos-rail); font: 26px/1.1 var(--odos-serif); letter-spacing: -.055em; }
   .panel-context { color: var(--odos-muted); font-size: 12px; line-height: 1.35; border-inline-start: 1px solid var(--odos-rule); padding-inline-start: 10px; }
   .header-actions { display: flex; margin-inline-start: auto; }
   .icon-btn { flex: none; inline-size: 30px; block-size: 30px; border: 0; border-radius: 5px; background: transparent; color: var(--odos-muted); font-size: 20px; line-height: 1; }
@@ -80,7 +80,37 @@ export const PANEL_CSS = theme + `
   .choice-list { list-style: none; padding: 0; display: grid; gap: 8px; margin-top: 14px; }
   .choice-btn { width: 100%; display: grid; gap: 2px; text-align: start; padding: 10px 12px; border: 1px solid var(--odos-rule); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
   .choice-btn:hover, .choice-btn:focus-visible { border-color: var(--odos-rail); }
-  .odos-character:empty { display: none; }
+  .odos-character { position: relative; flex: none; inline-size: 24px; block-size: 24px; color: var(--odos-plum); }
+  .odos-character span { position: absolute; inset: 0; }
+  .odos-character b { position: absolute; inset: 0 10.5px; border-radius: 3px; background: currentColor; }
+  .odos-character b:nth-child(2) { transform: rotate(45deg) scaleY(.84); }
+  .odos-character b:nth-child(3) { transform: rotate(90deg); }
+  .odos-character b:nth-child(4) { transform: rotate(135deg) scaleY(.84); }
+  .odos-character i {
+    position: absolute; inset: 6px; border-radius: 50%;
+    background: radial-gradient(circle at 32% 47%, #fff 0 1.2px, #fff0 1.6px), radial-gradient(circle at 68% 47%, #fff 0 1.2px, #fff0 1.6px), currentColor;
+  }
+  .odos-character[data-state="idle"] { opacity: .7; }
+  .odos-character[data-state="asking"] span { animation: odos-character-turn 16s linear infinite; }
+  .odos-character[data-state="asking"] i { animation: odos-character-nod 3.2s ease-in-out infinite; }
+  .odos-character[data-state="done"] span { animation: odos-character-pop .5s ease-out 1; }
+  .odos-character[data-state="done"] i {
+    background: linear-gradient(#fff, #fff) 22% 47% / 3px 1.2px no-repeat, linear-gradient(#fff, #fff) 78% 47% / 3px 1.2px no-repeat, currentColor;
+  }
+  .odos-character[data-state="problem"] { color: var(--odos-amber); }
+  .odos-character[data-state="problem"] span { transform: rotate(22.5deg); }
+  @keyframes odos-character-turn { to { transform: rotate(360deg); } }
+  @keyframes odos-character-nod { 0%, 70%, 100% { transform: none; } 80% { transform: translateY(1px); } }
+  @keyframes odos-character-pop { 0% { transform: scale(.7); } 60% { transform: scale(1.12); } 100% { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .odos-character span, .odos-character i { animation: none !important; } }
+  .odos-bubble {
+    /* The ring is a shadow, not padding: clamped text would show a third line through padding. */
+    min-inline-size: 0; margin: 4px; padding: 0 6px; border: 0; border-radius: 6px;
+    box-shadow: 0 0 0 3px var(--odos-surface), 0 0 0 4px var(--odos-rule);
+    background: var(--odos-surface); color: var(--odos-ink); font-size: 12.5px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+  }
+  .odos-panel-collapsed .odos-bubble { box-shadow: none; background: transparent; padding: 0; color: var(--odos-muted); }
   .card-line { display: grid; gap: 6px; margin-block-end: 12px; }
   .card-value { padding: 7px 8px; border: 1px solid var(--odos-rule); border-radius: 6px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .card-remember { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--odos-muted); }
@@ -148,6 +178,7 @@ export const PANEL_CSS = theme + `
   }
   @media (forced-colors: active) {
     .odos-panel, .icon-btn, progress { border: 1px solid CanvasText; }
+    .odos-character { display: none; }
     :focus-visible { outline-color: Highlight; }
   }
 `;
