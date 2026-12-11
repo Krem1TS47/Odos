@@ -99,23 +99,26 @@ async function runBuild() {
     fs.cpSync(publicDir, outDir, { recursive: true });
   }
 
-  // Step 4: Verify Content Script Performance Budget (< 50 KB gzipped)
-  for (const file of ['content.js', 'application-run.js', 'review-panel.js']) {
+  // Step 4: Verify size budgets (gzipped). content.js is injected into every matching page at
+  // document_start, so it stays small. The other two are injected from disk only after the
+  // applicant starts a fill, so they get a looser limit that still catches runaway growth.
+  const budgetsKb = { 'content.js': 50, 'application-run.js': 80, 'review-panel.js': 80 };
+  for (const [file, budgetKb] of Object.entries(budgetsKb)) {
     const contentPath = path.resolve(outDir, file);
     const rawBytes = fs.readFileSync(contentPath);
     const gzipped = zlib.gzipSync(rawBytes);
     const rawKb = (rawBytes.length / 1024).toFixed(2);
     const gzipKb = (gzipped.length / 1024).toFixed(2);
 
-    console.log(`\n📊 Performance Budget Check:`);
+    console.log(`\n📊 Size Budget Check:`);
     console.log(`   ${file} raw: ${rawKb} KB`);
-    console.log(`   Content script gzipped: ${gzipKb} KB (Budget: < 50 KB)`);
+    console.log(`   Gzipped: ${gzipKb} KB (Budget: < ${budgetKb} KB)`);
 
-    if (gzipped.length > 50 * 1024) {
-      console.error(`❌ Content script exceeded budget! (${gzipKb} KB > 50 KB)`);
+    if (gzipped.length > budgetKb * 1024) {
+      console.error(`❌ ${file} exceeded its budget! (${gzipKb} KB > ${budgetKb} KB)`);
       process.exit(1);
     } else {
-      console.log(`✅ Content script is well within budget!`);
+      console.log(`✅ ${file} is within budget.`);
     }
   }
 
