@@ -72,7 +72,7 @@ export const SettingsView: React.FC<Props> = ({ onDataReset }) => {
             <Layers className="h-4 w-4 text-foreground" /> How Odos fills
           </CardTitle>
           <CardDescription className="text-xs">
-            Choose whether Odos fills a page and then shows you what it entered, or asks you before each answer. Asking before each answer is still being built: choosing it has no effect yet.
+            Choose whether Odos fills a page and then shows you what it entered, or asks you before each answer. When asked, you approve, change or skip each answer, and Odos moves to the next step only when you say so.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">

@@ -11,7 +11,7 @@ export function isFinalApplicationAction(button: Element): boolean {
 export function watchApplicationReview(
   applicationRoot: () => Element | null,
   ownsQuestions: (form: HTMLFormElement) => boolean,
-  check: (submitting: boolean) => boolean,
+  check: (submitting: boolean, trusted?: boolean) => boolean,
   onSubmissionAttempt: () => void
 ): () => void {
   let root = applicationRoot();
@@ -46,7 +46,7 @@ export function watchApplicationReview(
     if (owner) {
       if (owner !== formRoot && !owner.contains(formRoot) && !(formRoot.contains(owner) && ownsQuestions(owner))) return;
     } else if (!formRoot.contains(target)) return;
-    if (!check(true)) {
+    if (!check(true, event.isTrusted)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     } else if (event.isTrusted && !event.defaultPrevented) {

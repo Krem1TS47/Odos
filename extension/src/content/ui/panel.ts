@@ -202,6 +202,11 @@ export class ReviewPanelController {
     });
   }
 
+  /** The run withdraws a waiting card: the page changed, or the applicant pressed Submit or Next. */
+  cancelCard(): void {
+    this.resolveCard({ action: 'cancel' });
+  }
+
   /** Something the applicant asked for did not happen (E1), such as an answer that could not be saved. */
   notify(message: string): void {
     this.notice = message;
