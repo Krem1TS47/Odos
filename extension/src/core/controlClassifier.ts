@@ -20,7 +20,7 @@
  */
 
 import { isSubmitControl } from '../content/submitGuard';
-import { isWorkdayRepeatRow } from './repeatableManager';
+import { isWorkdayRepeatRow, WORKDAY_EXPERIENCE_ROW, WORKDAY_EXPERIENCE_SECTION } from './repeatableManager';
 import { DropdownVariant, FormField, FormFieldType } from '../content/adapters/types';
 import { deepQuerySelectorAll, isElementVisible, selectOptions, resolveIdRefs } from './dom';
 import { LabelResolutionExtras, resolveFieldLabel, questionTextFor, ownText } from './fieldMapper';
@@ -489,13 +489,13 @@ export function groupLabelFor(control: ClassifiedControl, doc: Document = docume
 
 const REPEAT_ITEM_SELECTORS: Array<{ section: 'education' | 'experience' | 'website'; selector: string }> = [
   { section: 'education', selector: '[data-automation-id="education-item"], [data-automation-id^="education-"], .education-entry, .school-entry, [data-field="education_item"], [class*="education-item"], [class*="education_item"]' },
-  { section: 'experience', selector: '[data-automation-id="workExperience-item"], [data-automation-id^="workExperience-"], .employment-entry, .job-entry, .experience-entry, [data-field="employment_item"], [class*="experience-item"], [class*="employment-item"]' },
+  { section: 'experience', selector: WORKDAY_EXPERIENCE_ROW + ', .employment-entry, .job-entry, .experience-entry, [data-field="employment_item"], [class*="experience-item"], [class*="employment-item"]' },
   { section: 'website', selector: '[data-automation-id="website-item"], [data-automation-id^="website-"], .website-entry, .url-entry, [class*="website-item"]' }
 ];
 
 const REPEAT_SECTION_SELECTORS: Array<{ section: 'education' | 'experience' | 'website'; selector: string }> = [
   { section: 'education', selector: '[data-automation-id="educationSection"], .education-section, #education_section, [data-field="education"]' },
-  { section: 'experience', selector: '[data-automation-id="workExperienceSection"], .employment-section, #employment_section, [data-field="employment"], .experience-section' },
+  { section: 'experience', selector: WORKDAY_EXPERIENCE_SECTION + ', .employment-section, #employment_section, [data-field="employment"], .experience-section' },
   { section: 'website', selector: '[data-automation-id="websiteSection"], [data-automation-id="websitesSection"], .websites-section, #urls_section' }
 ];
 
@@ -505,7 +505,7 @@ const REPEAT_SECTION_SELECTORS: Array<{ section: 'education' | 'experience' | 'w
 export function locateRepeatRow(el: Element): { section: 'education' | 'experience' | 'website'; rowIndex: number; row: Element } | null {
   for (const { section, selector } of REPEAT_ITEM_SELECTORS) {
     let item = el.closest(selector);
-    while (item?.matches('[data-automation-id^="education-"], [data-automation-id^="workExperience-"], [data-automation-id^="website-"]') && !isWorkdayRepeatRow(item)) {
+    while (item?.matches('[data-automation-id^="education-"], [data-automation-id^="website-"], ' + WORKDAY_EXPERIENCE_ROW) && !isWorkdayRepeatRow(item)) {
       item = item.parentElement?.closest(selector) || null;
     }
     if (!item || item === el) continue;

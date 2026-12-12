@@ -15,6 +15,9 @@ import { GenericAdapter } from '../../extension/src/content/adapters/generic';
 import { ApplicationRun, decideNextStep, PageRecord } from '../../extension/src/content/run/applicationRun';
 import { DEFAULT_PROFILE, ProfileSchema } from '../../extension/src/core/models';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../extension/src/core/settings';
+
+/** These runs exercise fill-then-review, which is no longer the default. */
+const REVIEW_SETTINGS = { ...DEFAULT_SETTINGS, fillMode: 'review' as const };
 import { FormField } from '../../extension/src/content/adapters/types';
 
 const profile = ProfileSchema.parse({
@@ -142,7 +145,14 @@ describe('decideNextStep', () => {
 
   it('settings normalize bad values to defaults', () => {
     expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
-    expect(normalizeSettings({ autoAdvancePages: false, maxPagesPerRun: 999 })).toEqual({ autoAdvancePages: false, maxPagesPerRun: DEFAULT_SETTINGS.maxPagesPerRun });
+    expect(normalizeSettings({ autoAdvancePages: false, maxPagesPerRun: 999 })).toEqual({ ...DEFAULT_SETTINGS, autoAdvancePages: false });
+  });
+
+  it('asking first is the default, also for settings saved before the choice existed, and a valid choice is kept', () => {
+    expect(DEFAULT_SETTINGS.fillMode).toBe('interactive');
+    expect(normalizeSettings({ autoAdvancePages: true, maxPagesPerRun: 12 }).fillMode).toBe('interactive');
+    expect(normalizeSettings({ fillMode: 'review' }).fillMode).toBe('review');
+    expect(normalizeSettings({ fillMode: 'everything' }).fillMode).toBe('interactive');
   });
 });
 
@@ -195,7 +205,7 @@ function mockBackground(overrides: Record<string, unknown> = {}) {
     if (msg.type in overrides) return { success: true, data: overrides[msg.type] };
     switch (msg.type) {
       case 'GET_PAGE_DATA':
-        return { success: true, data: { profile, answers: [], settings: DEFAULT_SETTINGS } };
+        return { success: true, data: { profile, answers: [], settings: REVIEW_SETTINGS } };
       case 'LOG_PREFILLED_APPLICATION':
         return {
           success: true,
@@ -279,3 +289,110 @@ describe('ApplicationRun through a Workday-style wizard', () => {
     run.cancel();
   }, 30000);
 });
+
+describe('Choosing which set of details an application uses', () => {
+  const twoSets = ProfileSchema.parse({
+    ...profile,
+    primarySetLabel: 'United States',
+    sets: [{ id: 'canada', label: 'Canada', data: { contact: { phone: '+1 416 555 0100', address: { city: 'Toronto', state: 'ON', country: 'Canada' } }, workAuthorization: { authorizedCountries: ['Canada'], requiresSponsorship: true } } }]
+  });
+  const application = { id: 'app-1', jobId: 'job-1', status: 'prefilled', prefilledAt: '', submittedAnswers: {}, notes: '', events: [] };
+  const job = { id: 'job-1', company: 'Acme', title: 'Software Engineer', location: 'Toronto, ON', url: 'x', dedupeKey: 'k', firstSeenAt: '' };
+  const panelRoot = (run: ApplicationRun) => (run as any).panel?.shadow as ShadowRoot | undefined;
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('asks before typing anything, suggests without choosing, and fills from the set the applicant picks', async () => {
+    const wizard = mountWizard();
+    const sent = mockBackground({
+      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS },
+      LOG_PREFILLED_APPLICATION: { job, application, isDuplicate: false },
+      SET_APPLICATION_PROFILE_SET: { application: { ...application, profileSetId: 'canada' } }
+    });
+    const run = new ApplicationRun(ReviewPanelController);
+    const finished = run.start();
+    await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice]')).toBeTruthy());
+
+    const shadow = panelRoot(run)!;
+    expect(shadow.getElementById('review-heading')!.textContent).toBe('Which details should Odos use?');
+    expect([...shadow.querySelectorAll('[data-choice]')].map(b => (b as HTMLElement).dataset.choice)).toEqual(['primary', 'canada']);
+    // The job is in Ontario: the Canadian set is marked, and still nothing is filled.
+    expect(shadow.querySelector('[data-choice="canada"]')!.textContent).toContain('Matches this job');
+    expect(shadow.querySelector('[data-choice="primary"]')!.textContent).not.toContain('Matches this job');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect((document.getElementById('fn') as HTMLInputElement).value).toBe('');
+    expect(wizard.nextClicks).toBe(0);
+
+    shadow.querySelector<HTMLElement>('[data-choice="canada"]')!.click();
+    await finished;
+    expect(sent.find(m => m.type === 'SET_APPLICATION_PROFILE_SET')).toMatchObject({ applicationId: 'app-1', profileSetId: 'canada' });
+    expect(run.stopDecision?.reason).toBe('review_page');
+    expect(panelRoot(run)!.querySelector('.set-line')!.textContent).toContain('Canada');
+    expect(wizard.submitted).toBe(false);
+    run.cancel();
+  }, 30000);
+
+  it('answers country-specific questions from the chosen set and does not ask again on a later run', async () => {
+    mountWizard({ requireUnknown: true });
+    const sent = mockBackground({
+      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS },
+      LOG_PREFILLED_APPLICATION: { job, application: { ...application, profileSetId: 'canada' }, isDuplicate: true }
+    });
+    const run = new ApplicationRun(ReviewPanelController);
+    await run.start();
+    // The shared profile says no sponsorship; the Canadian set says yes.
+    expect((document.getElementById('sp') as HTMLSelectElement).value).toBe('y');
+    expect(sent.some(m => m.type === 'SET_APPLICATION_PROFILE_SET')).toBe(false);
+    run.cancel();
+  }, 30000);
+
+  it('replaces the answers that came from the old set when the applicant changes it on a step', async () => {
+    mountWizard({ requireUnknown: true });
+    const sent = mockBackground({
+      GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS },
+      LOG_PREFILLED_APPLICATION: { job, application: { ...application, profileSetId: 'primary' }, isDuplicate: true },
+      SET_APPLICATION_PROFILE_SET: { application: { ...application, profileSetId: 'canada' } }
+    });
+    const run = new ApplicationRun(ReviewPanelController);
+    await run.start();
+    const clearance = document.getElementById('cl') as HTMLInputElement;
+    clearance.value = 'typed by the applicant';
+    expect((document.getElementById('sp') as HTMLSelectElement).value).toBe('n');
+    expect(panelRoot(run)!.querySelector('.set-line')!.textContent).toContain('United States');
+
+    panelRoot(run)!.getElementById('btn-change-set')!.click();
+    await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice]')).toBeTruthy());
+    panelRoot(run)!.querySelector<HTMLElement>('[data-choice="canada"]')!.click();
+    await vi.waitFor(() => expect(panelRoot(run)?.querySelector('.set-line')?.textContent).toContain('Canada'));
+
+    expect((document.getElementById('sp') as HTMLSelectElement).value).toBe('y');
+    expect(clearance.value).toBe('typed by the applicant');
+    expect(sent.find(m => m.type === 'SET_APPLICATION_PROFILE_SET')).toMatchObject({ profileSetId: 'canada' });
+    run.cancel();
+  }, 30000);
+
+  it('stops without filling when the applicant closes the question', async () => {
+    mountWizard();
+    mockBackground({ GET_PAGE_DATA: { profile: twoSets, answers: [], settings: REVIEW_SETTINGS }, LOG_PREFILLED_APPLICATION: { job, application, isDuplicate: false } });
+    const run = new ApplicationRun(ReviewPanelController);
+    const finished = run.start();
+    await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice]')).toBeTruthy());
+    panelRoot(run)!.getElementById('btn-close-panel')!.click();
+    await finished;
+    expect((document.getElementById('fn') as HTMLInputElement).value).toBe('');
+    expect(document.getElementById('odos-review-panel-host')).toBeNull();
+  });
+
+  it('does not ask an applicant who keeps a single set of details', async () => {
+    mountWizard();
+    const sent = mockBackground();
+    const run = new ApplicationRun(ReviewPanelController);
+    await run.start();
+    expect(sent.some(m => m.type === 'SET_APPLICATION_PROFILE_SET')).toBe(false);
+    expect(panelRoot(run)!.querySelector('.set-line')).toBeNull();
+    run.cancel();
+  }, 30000);
+});
+

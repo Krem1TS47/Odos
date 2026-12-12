@@ -11,6 +11,8 @@ describe('On-demand application runtime', () => {
     const registered = vi.mocked(chrome.runtime.onMessage.addListener).mock.calls.at(-1)![0];
     const send = (type: string) => new Promise<{ success: boolean; status?: string; error?: string }>(resolve => registered({ type }, {}, resolve));
     const worker = vi.mocked(chrome.runtime.sendMessage);
+    expect(worker.mock.calls).toEqual([[{ type: 'GET_REDIRECTED_SUBMISSION' }]]);
+    worker.mockClear();
     expect((await send('GET_DETECTION')).success).toBe(true);
     expect(worker).not.toHaveBeenCalled();
 

@@ -40,6 +40,8 @@ export const ApplicationSchema = z.object({
     cover_letter: z.string().nullable().optional(),
     other: z.string().nullable().optional()
   }).optional(),
+  /** Which set of country-specific details the applicant chose for this application. */
+  profileSetId: z.string().optional(),
   prefilledAt: z.string().default(() => new Date().toISOString()),
   submittedAt: z.string().optional(),
   archivedAt: z.string().optional(),

@@ -44,7 +44,7 @@ export const PANEL_CSS = theme + `
     padding: 10px 12px 10px 18px; background: var(--odos-paper);
     border-block-end: 1px solid var(--odos-rule);
   }
-  .odos-wordmark { color: var(--odos-rail); font: 26px/1.1 var(--odos-serif); letter-spacing: -.055em; }
+  .odos-wordmark { flex: none; color: var(--odos-rail); font: 26px/1.1 var(--odos-serif); letter-spacing: -.055em; }
   .panel-context { color: var(--odos-muted); font-size: 12px; line-height: 1.35; border-inline-start: 1px solid var(--odos-rule); padding-inline-start: 10px; }
   .header-actions { display: flex; margin-inline-start: auto; }
   .icon-btn { flex: none; inline-size: 30px; block-size: 30px; border: 0; border-radius: 5px; background: transparent; color: var(--odos-muted); font-size: 20px; line-height: 1; }
@@ -58,6 +58,10 @@ export const PANEL_CSS = theme + `
   progress::-webkit-progress-bar { background: #e9e3e9; }
   progress::-webkit-progress-value { background: var(--odos-plum); }
   progress::-moz-progress-bar { background: var(--odos-plum); }
+  progress:indeterminate { background: linear-gradient(90deg, #e9e3e9 0 35%, var(--odos-plum) 35% 65%, #e9e3e9 65%) 0 0 / 300% 100%; animation: odos-working 1.4s linear infinite; }
+  progress:indeterminate::-webkit-progress-bar { background: transparent; }
+  @keyframes odos-working { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { progress:indeterminate { animation: none; } }
   .review-count, .page-status-msg, .tool-meta, .field-meta, .field-info { font-size: 12px; color: var(--odos-muted); }
   .field-list { padding: 0; list-style: none; }
   .field-item { min-inline-size: 0; padding-block: 14px; border-block-end: 1px solid var(--odos-rule); }
@@ -73,6 +77,48 @@ export const PANEL_CSS = theme + `
   .answer-comparison dd, .verified-value, .learn-a, .offer-a { white-space: pre-wrap; }
   .question-actions, .tools-actions, .fill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   .question-actions { margin-block-start: 5px; }
+  .choice-list { list-style: none; padding: 0; display: grid; gap: 8px; margin-top: 14px; }
+  .choice-btn { width: 100%; display: grid; gap: 2px; text-align: start; padding: 10px 12px; border: 1px solid var(--odos-rule); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  .choice-btn:hover, .choice-btn:focus-visible { border-color: var(--odos-rail); }
+  .odos-character { position: relative; flex: none; inline-size: 24px; block-size: 24px; color: var(--odos-plum); }
+  .odos-character span { position: absolute; inset: 0; }
+  .odos-character b { position: absolute; inset: 0 10.5px; border-radius: 3px; background: currentColor; }
+  .odos-character b:nth-child(2) { transform: rotate(45deg) scaleY(.84); }
+  .odos-character b:nth-child(3) { transform: rotate(90deg); }
+  .odos-character b:nth-child(4) { transform: rotate(135deg) scaleY(.84); }
+  .odos-character i {
+    position: absolute; inset: 6px; border-radius: 50%;
+    background: radial-gradient(circle at 32% 47%, #fff 0 1.2px, #fff0 1.6px), radial-gradient(circle at 68% 47%, #fff 0 1.2px, #fff0 1.6px), currentColor;
+  }
+  /* Asking is the plain mark, standing still: the card is the thing to look at. Idle is Odos at work. */
+  .odos-character[data-state="idle"] span { animation: odos-character-turn 16s linear infinite; }
+  .odos-character[data-state="idle"] i { animation: odos-character-nod 3.2s ease-in-out infinite; }
+  .odos-character[data-state="done"] span { animation: odos-character-pop .5s ease-out 1; }
+  .odos-character[data-state="done"] i {
+    background: linear-gradient(#fff, #fff) 22% 47% / 3px 1.2px no-repeat, linear-gradient(#fff, #fff) 78% 47% / 3px 1.2px no-repeat, currentColor;
+  }
+  .odos-character[data-state="problem"] { color: var(--odos-amber); }
+  .odos-character[data-state="problem"] span { transform: rotate(22.5deg); }
+  @keyframes odos-character-turn { to { transform: rotate(360deg); } }
+  @keyframes odos-character-nod { 0%, 70%, 100% { transform: none; } 80% { transform: translateY(1px); } }
+  @keyframes odos-character-pop { 0% { transform: scale(.7); } 60% { transform: scale(1.12); } 100% { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .odos-character span, .odos-character i { animation: none !important; } }
+  .odos-bubble {
+    /* The ring is a shadow, not padding: clamped text would show a third line through padding. */
+    min-inline-size: 0; margin: 4px; padding: 0 6px; border: 0; border-radius: 6px;
+    box-shadow: 0 0 0 3px var(--odos-surface), 0 0 0 4px var(--odos-rule);
+    background: var(--odos-surface); color: var(--odos-ink); font-size: 12.5px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+  }
+  .odos-panel-collapsed .odos-bubble { box-shadow: none; background: transparent; padding: 0; color: var(--odos-muted); }
+  .card-line { display: grid; gap: 6px; margin-block-end: 12px; }
+  .card-value { padding: 7px 8px; border: 1px solid var(--odos-rule); border-radius: 6px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .card-remember { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--odos-muted); }
+  .card-remember[hidden] { display: none; }
+  .card-notice { padding: 8px 10px; margin-block-end: 10px; background: #f9f3e8; border-radius: 7px; color: var(--odos-amber); font-size: 13px; }
+  .card-actions { margin-block: 4px 6px; }
+  .choice-hint { font-size: 11px; font-weight: 400; color: var(--odos-muted); margin-inline-start: 6px; }
+  .set-line .text-btn { margin-inline-start: 6px; }
   .text-btn { min-height: 28px; border: 0; background: transparent; color: var(--odos-muted); padding: 2px 0; text-align: start; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
   .go-btn { color: var(--odos-plum); font-weight: 650; text-decoration: none; }
   .answer-editor { margin-block-start: 2px; }
@@ -132,6 +178,7 @@ export const PANEL_CSS = theme + `
   }
   @media (forced-colors: active) {
     .odos-panel, .icon-btn, progress { border: 1px solid CanvasText; }
+    .odos-character { display: none; }
     :focus-visible { outline-color: Highlight; }
   }
 `;

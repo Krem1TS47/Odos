@@ -516,7 +516,7 @@ export function mapElementToCanonical(
     }
 
     // EEO Gender
-    if (/^(gender|sex|gender\s*identity)/i.test(normLabel)) {
+    if (/^(gender|sex)\b|\bgender(\s*identity)?\b/i.test(normLabel)) {
       return { canonical: 'eeo_gender', confidence: 0.85, source: 'label', reason: 'label:eeo_gender' };
     }
 
@@ -531,17 +531,17 @@ export function mapElementToCanonical(
     }
 
     // First Name (with Preferred / Legal variants)
-    if (/preferred\s*first\s*name/i.test(normLabel) || /^first\s*name/i.test(normLabel) || /^given\s*name/i.test(normLabel)) {
+    if (/preferred\s*first\s*name/i.test(normLabel) || /^(legal\s+)?(first|given)\s*name/i.test(normLabel)) {
       return { canonical: 'first_name', confidence: 0.85, source: 'label', reason: 'label:first_name' };
     }
 
     // Last Name
-    if (/^last\s*name/i.test(normLabel) || /^family\s*name/i.test(normLabel) || /^surname/i.test(normLabel)) {
+    if (/^(legal\s+)?(last|family)\s*name/i.test(normLabel) || /^surname/i.test(normLabel)) {
       return { canonical: 'last_name', confidence: 0.85, source: 'label', reason: 'label:last_name' };
     }
 
     // Full Legal Name (not "how do you pronounce your name")
-    if (/(full\s*legal\s*name|full\s*name|^name$|your\s*name)/i.test(normLabel) && !/pronunc|pronounce|spell|phonetic/i.test(normLabel)) {
+    if (/(full\s*legal\s*name|full\s*name|^(legal\s+)?name$|your\s*name)/i.test(normLabel) && !/pronunc|pronounce|spell|phonetic/i.test(normLabel)) {
       return { canonical: 'full_name', confidence: 0.80, source: 'label', reason: 'label:full_name' };
     }
 
@@ -569,24 +569,24 @@ export function mapElementToCanonical(
     ) {
       return { canonical: 'country', confidence: 0.85, source: 'label', reason: 'label:country' };
     }
-    if (/^city/i.test(normLabel)) {
+    if (/^((current|home)\s+)?city\b/i.test(normLabel)) {
       return { canonical: 'city', confidence: 0.80, source: 'label', reason: 'label:city' };
     }
     if (/^(state|province|region)/i.test(normLabel)) {
       return { canonical: 'state', confidence: 0.80, source: 'label', reason: 'label:state' };
     }
-    if (/(postal\s*code|zip\s*code)/i.test(normLabel)) {
+    if (/(postal\s*code|zip\s*code|post\s*code|^zip\b)/i.test(normLabel)) {
       return { canonical: 'postal_code', confidence: 0.80, source: 'label', reason: 'label:postal_code' };
     }
     if (/(address\s*line\s*2|apartment|apt\s*\/?\s*suite|suite\s*\/?\s*unit)/i.test(normLabel)) {
       return { canonical: 'address_line2', confidence: 0.80, source: 'label', reason: 'label:address_line2' };
     }
-    if (/^address/i.test(normLabel) || /^street/i.test(normLabel)) {
+    if (/^((home|mailing|residential|current)\s+)?address/i.test(normLabel) || /^street/i.test(normLabel)) {
       return { canonical: 'address_line1', confidence: 0.80, source: 'label', reason: 'label:address_line1' };
     }
 
     // Current / most recent company
-    if (/((current|most\s*recent|latest|present)\s*(company|employer|organi[sz]ation)|^company\s*name$|^employer$)/i.test(normLabel)) {
+    if (/((current|most\s*recent|latest|present)\s*(company|employer|organi[sz]ation)|^company(\s*name)?$|^employer$)/i.test(normLabel)) {
       return { canonical: 'current_company', confidence: 0.80, source: 'label', reason: 'label:current_company' };
     }
 

@@ -9,6 +9,9 @@ import { captureFieldSnapshot, restoreField } from '../../extension/src/core/fil
 import { fillFieldWithValue } from '../../extension/src/content/autofillEngine';
 import { ProfileSchema } from '../../extension/src/core/models';
 import { DEFAULT_SETTINGS } from '../../extension/src/core/settings';
+
+/** These runs exercise fill-then-review, which is no longer the default. */
+const REVIEW_SETTINGS = { ...DEFAULT_SETTINGS, fillMode: 'review' as const };
 import { candidate, mountApplicationWizard, savedAnswers } from '../fixtures/workday/applicationWizard';
 
 const wd = new WorkdayAdapter();
@@ -29,7 +32,7 @@ describe('Workday external application', () => {
     const wizard = mountApplicationWizard(document);
     const profile = ProfileSchema.parse(candidate);
     vi.mocked(chrome.runtime.sendMessage as any).mockImplementation(async (message: any) => {
-      if (message.type === 'GET_PAGE_DATA') return { success: true, data: { profile, answers: savedAnswers, settings: DEFAULT_SETTINGS } };
+      if (message.type === 'GET_PAGE_DATA') return { success: true, data: { profile, answers: savedAnswers, settings: REVIEW_SETTINGS } };
       if (message.type === 'LOG_PREFILLED_APPLICATION') return { success: true, data: { application: { id: 'a', jobId: 'j' }, job: { id: 'j', company: 'Example' } } };
       return { success: true, data: {} };
     });

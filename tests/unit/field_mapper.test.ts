@@ -380,3 +380,32 @@ describe('Field Mapper & Canonical Schema (Step 3)', () => {
     expect(resolveCanonicalValue('requires_sponsorship', profile)).toBe('No');
   });
 });
+
+describe('label coverage for common wording variants', () => {
+  const canonical = (labelText: string, type = 'text') => mapElementToCanonical({ labelText, type }).canonical;
+
+  it.each([
+    ['Legal First Name', 'first_name'],
+    ['Legal Last Name', 'last_name'],
+    ['Legal Name', 'full_name'],
+    ['What is your gender identity?', 'eeo_gender'],
+    ['Gender', 'eeo_gender'],
+    ['ZIP', 'postal_code'],
+    ['Zip / Postal Code', 'postal_code'],
+    ['Postcode', 'postal_code'],
+    ['Current city', 'city'],
+    ['Home Address', 'address_line1'],
+    ['Mailing address', 'address_line1'],
+    ['Company', 'current_company']
+  ])('%s -> %s', (label, expected) => {
+    expect(canonical(label)).toBe(expected);
+  });
+
+  it.each([
+    ['Do you identify as transgender?'],
+    ['Email address'],
+    ['Company website']
+  ])('%s is not mistaken for a gender, street address or employer field', (label) => {
+    expect(['eeo_gender', 'address_line1', 'current_company']).not.toContain(canonical(label));
+  });
+});

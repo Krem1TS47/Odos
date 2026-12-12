@@ -17,6 +17,13 @@ function profileDetails(profile: Profile) {
     'State or province': contact.address.state, 'Postal code': contact.address.postalCode, Country: contact.address.country,
     LinkedIn: contact.linkedin, GitHub: contact.github, Website: contact.website, Twitter: contact.twitter
   });
+  profile.sets.forEach((set, i) => {
+    const { phone, location, address } = set.data.contact;
+    add(set.label || `Address ${i + 2}`, {
+      Phone: phone, Location: location, 'Address line 1': address.line1, 'Address line 2': address.line2, City: address.city,
+      'State or province': address.state, 'Postal code': address.postalCode, Country: address.country
+    });
+  });
   profile.experience.forEach((job, i) => add(`Job ${i + 1}${job.company ? ' · ' + job.company : ''}`, {
     Employer: job.company, 'Job title': job.title, 'Start date': job.startDate, 'End date': job.endDate, Responsibilities: job.summary
   }));

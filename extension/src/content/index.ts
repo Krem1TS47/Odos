@@ -13,6 +13,7 @@ import type { ApplicationRun } from './run/applicationRun';
 import { looksLikeApplicationForm, sameWorkdayApplication } from './run/frameGate';
 import { waitForCondition } from '../core/dom';
 import { RunContinuation } from './run/messaging';
+import { hasApplicationConfirmation, watchApplicationConfirmation } from './adapters/confirmation';
 
 const w = window as unknown as {
   __odosContentLoaded?: boolean;
@@ -85,9 +86,37 @@ function registerMessageListener(): void {
   });
 }
 
+async function checkRedirectedSubmission(): Promise<void> {
+  const result = await chrome.runtime.sendMessage({ type: 'GET_REDIRECTED_SUBMISSION' });
+  const pending = result?.data as { applicationId: string; expiresAt: number; receiptSelector?: string } | undefined;
+  if (!result?.success || !pending || pending.expiresAt <= Date.now()) return;
+
+  let recording = false;
+  const check = async () => {
+    if (recording || !hasApplicationConfirmation(new URL(location.href), document, pending.receiptSelector)) return;
+    recording = true;
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'FINISH_REDIRECTED_SUBMISSION', applicationId: pending.applicationId });
+      if (response?.success) {
+        stop();
+        clearTimeout(timer);
+      }
+    } finally {
+      recording = false;
+    }
+  };
+  const runCheck = () => void check().catch(err => console.warn('[Odos] Could not record submission:', err));
+  const stop = watchApplicationConfirmation(runCheck);
+  const timer = setTimeout(stop, pending.expiresAt - Date.now());
+  runCheck();
+}
+
 if (!w.__odosContentLoaded) {
   w.__odosContentLoaded = true;
   console.log(`[Odos] Content script active (build ${BUILD_ID}) on:`, window.location.href);
   installSubmittedJobGuard(undefined, () => activeRun?.blockSubmitted());
   registerMessageListener();
+  const checkReceipt = () => void checkRedirectedSubmission().catch(err => console.warn('[Odos] Could not check for a pending submission:', err));
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', checkReceipt, { once: true });
+  else checkReceipt();
 }

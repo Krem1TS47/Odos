@@ -26,6 +26,7 @@ export type StopReason =
   | 'did_not_advance'
   | 'page_limit'
   | 'auto_advance_off'
+  | 'step_done'
   | 'cancelled'
   | 'already_applied';
 
@@ -217,6 +218,8 @@ export function describeStop(reason: StopReason, detail: { required?: number; er
       return 'Stopped after the maximum number of pages for one run. Press Continue to keep going.';
     case 'auto_advance_off':
       return 'Automatic page advance is off (Dashboard → Settings). Click Next yourself and run Odos again.';
+    case 'step_done':
+      return 'This step is done. Continue goes to the next step, or use the form’s own Next button.';
     case 'cancelled':
       return 'Stopped.';
     case 'already_applied':

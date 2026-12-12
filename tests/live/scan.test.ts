@@ -1,6 +1,6 @@
 /**
  * Live page scan: shows how Odos classifies and fills every field on a page you saved from
- * Chrome (File > Save Page As > "Webpage, HTML only"), using your bundled profile and answers.
+ * Chrome (File > Save Page As > "Webpage, HTML only"), optionally loading a Hub JSON export.
  *
  *   npm run scan -- ~/Downloads/application.html https://jobs.lever.co/acme/123/apply
  *
@@ -11,7 +11,6 @@
 import { it } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import bundled from '../../extension/src/core/config/bundledConfig.json';
 import { ProfileSchema, StoredAnswerSchema } from '../../extension/src/core/models';
 import { findMatchingAdapter } from '../../extension/src/content/adapters';
 import { executeAutofill } from '../../extension/src/content/autofillEngine';
@@ -24,8 +23,10 @@ const url = process.env.ODOS_SCAN_URL || 'https://example.com/apply';
 it.skipIf(!file)('scan saved page', async () => {
   const html = fs.readFileSync(path.resolve(file!), 'utf-8');
   document.documentElement.innerHTML = html;
-  const profile = ProfileSchema.parse((bundled as any).profile);
-  const answers = ((bundled as any).answers as any[]).map((a) => StoredAnswerSchema.parse(a));
+  const backupFile = process.env.ODOS_SCAN_BACKUP;
+  const backup = backupFile ? JSON.parse(fs.readFileSync(backupFile, 'utf8')) : {};
+  const profile = ProfileSchema.parse(backup.profile ?? {});
+  const answers = StoredAnswerSchema.array().parse(backup.answers ?? []);
   const adapter = findMatchingAdapter(new URL(url), document);
   const lines: string[] = [];
   lines.push(`page: ${file}`);

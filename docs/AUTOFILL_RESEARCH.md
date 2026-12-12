@@ -93,6 +93,35 @@ The reconstruction is local-only and has no LLM. Its architecture is the most de
 5. **Resume first** on Greenhouse/Lever/Ashby when the site parses resumes into fields.
 6. **Rich-text paste** for Quill/Draft.js/ProseMirror editors.
 
+## Update, December 11, 2026
+
+Done in this pass (item 3's empty-query attempt is now in):
+
+- **Searchable dropdowns**: when typing the saved answer filters the list to nothing ("Bachelor of
+  Science" against a list holding "Bachelor's Degree"), the search is cleared and the full list is
+  matched instead. Skipped for creatable selects and Workday catalogue prompts.
+- **Option matching**: among options in the same synonym category the closest wording wins;
+  options that classify into a different category ("No, I will not require sponsorship" for a Yes
+  answer, "Nevada" for "VA") are excluded from fuzzy tiers. State and province codes match full
+  names in both directions.
+- **Label coverage**: legal/given/family name, current/home city, post code, mailing/residential
+  address, gender identity, company name.
+- **Learned answers**: demographics, links and "how did you hear" now apply to all applications
+  instead of only the one they were typed into.
+- **Review panel**: one panel per run, updated in place; shows a compact working state during
+  fill; stays minimized if minimized; "go to question" no longer focuses dropdowns (focus opened
+  their menus). Formhand follows the same rule: scroll, never focus.
+
+Still open, most valuable first:
+
+1. Interactive fill (approve or edit each answer): see `docs/design/interactive-fill-plan.md`.
+   Country-specific address sets are built: `docs/design/multi-profile-autofill-plan.md`.
+2. Demographics (gender, ethnicity, veteran, disability) exist only as saved answers; a profile
+   section would fill them on first use. Formhand matches these exact-only, which Odos should keep.
+3. "Do you have N+ years of experience with X" yes/no questions, answerable from profile dates.
+4. Greenhouse location type-ahead: fall back from "City, State, Country" to "City, State" to "City".
+5. Items 1, 2, 4, 5 and 6 of the list above.
+
 ## Sources
 
 - [Simplify help: Manage Copilot autofill settings](https://help.simplify.jobs/en/articles/8686025-manage-copilot-autofill-settings)

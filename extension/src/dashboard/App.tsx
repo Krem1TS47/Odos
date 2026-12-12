@@ -1,16 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Profile, StoredAnswer, Job, Application, DEFAULT_PROFILE } from '../core/models';
-import { repository, compareWithBundled } from '../core/storage/repository';
+import { repository } from '../core/storage/repository';
 import { SUBMISSION_REVISION_KEY } from '../core/submissionRetention';
 import { ProfileEditor } from './components/ProfileEditor';
 import { AnswersEditor } from './components/AnswersEditor';
 import { ApplicationsView } from './components/ApplicationsView';
 import { SettingsView } from './components/SettingsView';
-import { YamlImportModal } from './components/YamlImportModal';
 import { Briefcase, UserRound, MessageSquareText, Settings, Monitor } from 'lucide-react';
 import { dashboardPath, readDashboardRecord } from '../core/dashboardRoute';
-import { Button } from '../components/ui/button';
-import bundledConfig from '../core/config/bundledConfig.json';
 
 export type TabKey = 'applications' | 'profile' | 'answers' | 'settings';
 
@@ -60,11 +57,8 @@ export const App: React.FC = () => {
   const [answers, setAnswers] = useState<StoredAnswer[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [profileIssue, setProfileIssue] = useState<string | null>(null);
-  const [yamlDrift, setYamlDrift] = useState<string[]>([]);
 
   const navigate = (event: React.MouseEvent<HTMLAnchorElement>, tab: TabKey) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -111,36 +105,8 @@ export const App: React.FC = () => {
       setApplications(loadedApps);
       const status = repository.getProfileLoadStatus();
       setProfileIssue(status.ok ? null : status.issue);
-      try {
-        setYamlDrift(compareWithBundled(loadedProfile, loadedAnswers, bundledConfig as any).differences);
-      } catch {
-        setYamlDrift([]);
-      }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleReloadFromYaml = async () => {
-    try {
-      await repository.syncFromYamlConfig(bundledConfig as any, true);
-      const updatedProfile = await repository.getProfile();
-      const updatedAnswers = await repository.listAnswers();
-      setProfile(updatedProfile);
-      setAnswers(updatedAnswers);
-      setSyncStatus('Configuration reloaded. ' + updatedAnswers.length + ' saved answers.');
-      setTimeout(() => setSyncStatus(null), 3500);
-
-      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-        chrome.runtime.sendMessage({ type: 'SYNC_FROM_REPO_CONFIG' }, () => {
-          if (chrome.runtime.lastError) {
-            // Service worker inactive fallback
-          }
-        });
-      }
-    } catch (err: any) {
-      console.error('[Odos Sync Error]', err);
-      alert('Failed to sync: ' + (err?.message || 'Unknown error'));
     }
   };
 
@@ -184,24 +150,15 @@ export const App: React.FC = () => {
       <main className="dashboard-main" id="dashboard-content" tabIndex={-1}>
         <h1>{destinations.find(item => item.key === activeTab)?.title}</h1>
         {profileIssue && <p role="alert" className="dashboard-notice">Your profile could not be loaded. {profileIssue}</p>}
-        {yamlDrift.length > 0 && (activeTab === 'settings' || activeTab === 'profile' || activeTab === 'answers') && (
-          <div role="status" className="dashboard-notice">
-            <span>The saved data differs from your configuration files ({yamlDrift.join(', ')}).</span>
-            <Button variant="outline" size="sm" onClick={() => handleReloadFromYaml().then(loadData)}>Reload from YAML</Button>
-          </div>
-        )}
-        {syncStatus && <p role="status" className="dashboard-notice">{syncStatus}</p>}
         {loading ? <p role="status">Loading your workspace…</p> : (
           <>
             {activeTab === 'profile' && <ProfileEditor profile={profile} onUpdate={loadData} />}
             {activeTab === 'answers' && <AnswersEditor answers={answers} onUpdate={loadData} />}
             {activeTab === 'applications' && <ApplicationsView applications={applications} jobs={jobs} onUpdate={loadData} record={record} onLeaveRecord={clearRecord} />}
-            {activeTab === 'settings' && <SettingsView onDataReset={loadData}
-              onReload={() => handleReloadFromYaml().then(loadData)} onImport={() => setIsImportModalOpen(true)} />}
+            {activeTab === 'settings' && <SettingsView onDataReset={loadData} />}
           </>
         )}
       </main>
-      <YamlImportModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} onSuccess={loadData} />
     </div>
   );
 };

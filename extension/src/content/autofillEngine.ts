@@ -60,6 +60,8 @@ import { isEssayQuestion, reviewableDraft } from '../core/essayDrafts';
 import { sectionCanonical } from '../core/repeatRowFields';
 import { AnswerContext, answersForContext } from '../core/answerPolicy';
 import { compatibleEligibilityPattern, eligibilityKind, immigrationQuestion } from '../core/workEligibility';
+import type { ConfirmFn, Decision } from './proposal';
+import { proposalUnits, type ProposalUnit } from '../core/proposalUnits';
 export { sectionCanonical };
 
 export interface FillResult {
@@ -70,9 +72,21 @@ export interface FillResult {
   fieldValuesSnapshot: Record<string, string>;
   verifiedCount: number;
   unverifiedCount: number;
+  /** Interactive fill only: the applicant closed the panel or the page changed mid-run. */
+  cancelled?: boolean;
 }
 
 export interface AutofillPayload extends BaseAutofillPayload {
+  /**
+   * Interactive fill: asked after an answer is looked up and before it is written. Absent, the
+   * engine writes without asking, as it always has.
+   */
+  confirm?: ConfirmFn;
+  /**
+   * Interactive fill: answers approved on a group card whose control was replaced before it
+   * could be written, by question key. The same map is passed to each pass of a step.
+   */
+  carried?: Map<string, string>;
   /** Optional semantic tier (content script bridges to the background provider). */
   semanticMatch?: SemanticMatchFn;
   answerContext?: AnswerContext;
@@ -374,6 +388,20 @@ export function attachApplicationDocument(field: FormField, payload: AutofillPay
   return { status: 'verified', value: binary.fileName, reason: 'attachment_retained' };
 }
 
+/** Ask the applicant about one field. Without a confirm callback every proposal is approved as is. */
+async function askApplicant(
+  field: FormField, value: string | null, source: FillSource | undefined, kind: 'answer' | 'file', confirm?: ConfirmFn
+): Promise<Decision> {
+  if (!confirm) return { action: 'fill', values: [value ?? ''] };
+  return confirm({ fields: [field], values: [value], sources: [source], kind });
+}
+
+function markSkippedByApplicant(field: FormField, proposed: string | null): void {
+  field.status = 'skipped';
+  field.statusReason = 'applicant_skipped';
+  field.suggestion = proposed ? { text: proposed, score: 1, source: 'answer' } : undefined;
+}
+
 /**
  * Fills form fields using framework-safe setters, combobox handlers, and DataTransfer for file uploads.
  */
@@ -383,16 +411,100 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
   const snapshot: Record<string, string> = {};
   let verifiedCount = 0;
   let unverifiedCount = 0;
+  let cancelled = false;
+  const { confirm } = payload;
 
   if (fields.some(f => f.repeatSection && !f.repeatRowKey)) bindRepeatRows(fields, payload.profile);
 
-  for (const field of fields) {
+  // An answer already on the form wins, whether it was there before the look-up or was typed
+  // while a card was waiting.
+  const keepExisting = (field: FormField, resolved: ResolvedValue | null): boolean => {
+    if (!preserveExistingAnswer(field, resolved)) return false;
+    if (field.status === 'unverified') {
+      unverifiedCount++;
+      filledFields.push(field);
+    } else emptyFields.push(field);
+    const current = readFieldValue(field);
+    if (current) snapshot[field.name || field.id] = current;
+    return true;
+  };
+
+  type Pause = (field: FormField, value: string | null, source: FillSource | undefined, kind: 'answer' | 'file') => Promise<Decision | null>;
+  const askNow: Pause = (field, value, source, kind) => askApplicant(field, value, source, kind, confirm);
+  /** How a line gets its decision: its own card, or its group's (collected first, answered after). */
+  let pause: Pause = askNow;
+
+  /**
+   * Interactive fill: show the proposal and wait. Returns the value to write, or null when the
+   * field is finished without a write (skipped, cancelled, replaced, or answered on the form
+   * while the card was open).
+   */
+  const approved = async (
+    field: FormField, proposed: string | null, resolved: ResolvedValue | null, kind: 'answer' | 'file'
+  ): Promise<string | null> => {
+    if (!confirm) return proposed;
+    const key = field.questionKey;
+    const kept = key && kind === 'answer' ? payload.carried?.get(key) : undefined;
+    if (kept !== undefined) payload.carried!.delete(key!);
+    // Approved on a group card in an earlier pass: written now without a second card, unless
+    // the control that replaced the old one no longer offers that choice.
+    const stillOffered = kept !== undefined && (kept === proposed || !field.options?.length ||
+      field.options.some(option => option.trim().toLowerCase() === kept.trim().toLowerCase()));
+    const decision: Decision | null = stillOffered ? { action: 'fill', values: [kept!] } :
+      await pause(field, proposed, proposed ? resolved?.source ?? 'answer' : undefined, kind);
+    // Deferred: this line belongs to a group whose card has not been shown yet.
+    if (!decision) return null;
+    if (decision.action === 'cancel') {
+      cancelled = true;
+      field.status = 'skipped';
+      field.statusReason = 'run_cancelled';
+      emptyFields.push(field);
+      return null;
+    }
+    if (!field.element.isConnected) {
+      field.status = 'skipped';
+      field.statusReason = 'control_replaced';
+      emptyFields.push(field);
+      return null;
+    }
+    if (keepExisting(field, resolved)) return null;
+    const value = decision.action === 'fill' ? decision.values[0] ?? '' : '';
+    if (decision.action === 'skip' || (!value && kind === 'answer')) {
+      markSkippedByApplicant(field, proposed);
+      emptyFields.push(field);
+      return null;
+    }
+    return value;
+  };
+
+  /** Write an approved answer for a field the engine would otherwise have left for review. */
+  const writeApplicantAnswer = async (field: FormField, value: string): Promise<void> => {
+    try {
+      const outcome = await fillFieldWithValue(field, value, resolveDictionaryHint(field.canonical, undefined, field.label));
+      recordOutcome(field, outcome, null);
+      if (outcome.status === 'verified' || outcome.status === 'unverified') {
+        field.source = 'manual';
+        filledFields.push(field);
+        if (outcome.status === 'verified') verifiedCount++;
+        else unverifiedCount++;
+        snapshot[field.name || field.id] = outcome.value || value;
+      } else emptyFields.push(field);
+    } catch (err) {
+      console.warn(`[Odos] Error setting field ${field.label}:`, err);
+      field.status = 'failed';
+      field.statusReason = 'exception';
+      emptyFields.push(field);
+    }
+  };
+
+  /** One field, start to finish: look up, leave an existing answer alone, ask, write, record. */
+  const processField = async (field: FormField): Promise<void> => {
     if (field.type === 'file') identifyDocument(field, payload);
     if (field.manualOnlyReason || field.type === 'manual') {
       field.status = 'skipped';
       field.statusReason = field.manualOnlyReason || 'unsupported_control';
       emptyFields.push(field);
-      continue;
+      return;
     }
     if (field.status === 'verified') {
       if (verifyFieldCommit(field)) verifiedCount++;
@@ -402,7 +514,7 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
         unverifiedCount++;
       }
       filledFields.push(field);
-      continue;
+      return;
     }
     // Files use a binary source. Other fields resolve first so edits made while
     // an asynchronous answer lookup is running are visible before any write.
@@ -412,18 +524,15 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
       field.status = 'skipped';
       field.statusReason = 'control_replaced';
       emptyFields.push(field);
-      continue;
+      return;
     }
-    if (preserveExistingAnswer(field, resolved)) {
-      if (field.status === 'unverified') {
-        unverifiedCount++;
-        filledFields.push(field);
-      } else emptyFields.push(field);
-      const current = readFieldValue(field);
-      if (current) snapshot[field.name || field.id] = current;
-      continue;
-    }
+    if (keepExisting(field, resolved)) return;
     if (field.type === 'file') {
+      // Ask only when there is a document Odos would attach; otherwise the usual outcome
+      // (manual upload, nothing saved) goes to the summary.
+      const attachable = confirm && field.documentFileName && !field.manualOnlyReason && payload.adapterId !== 'workday' &&
+        field.documentRole !== 'other' && payload.documentSelections?.[field.documentRole!] !== null;
+      if (attachable && await approved(field, field.documentFileName!, null, 'file') === null) return;
       const outcome = attachApplicationDocument(field, payload);
       recordOutcome(field, outcome, null);
       if (outcome.status === 'verified') {
@@ -434,27 +543,48 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
         filledFields.push(field);
         snapshot[field.name || field.id] = '[Uploaded: ' + outcome.value + ']';
       } else emptyFields.push(field);
-      continue;
+      return;
     }
 
     if (isEssayQuestion(field)) {
       const draft = reviewableDraft(field.label, payload.profile, answersForContext(payload.answers, payload.answerContext));
+      if (confirm) {
+        field.answerId = draft?.answerId;
+        const value = await approved(field, draft?.text ?? null, null, 'answer');
+        if (value !== null) await writeApplicantAnswer(field, value);
+        return;
+      }
       field.status = 'skipped';
       field.statusReason = draft ? 'review_draft' : 'no_match';
       field.suggestion = draft ? { text: draft.text, score: 1, source: 'answer' } : undefined;
       field.answerId = draft?.answerId;
       emptyFields.push(field);
-      continue;
+      return;
     }
 
     // 2. Value mapping
+    if (confirm && (resolved?.reviewOnly || !resolved || !resolved.value)) {
+      // Review-only answers and questions with no answer are asked instead of left for the summary.
+      field.answerId = resolved?.answerId;
+      field.canonical = resolved?.canonical ?? field.canonical;
+      let closest: FormField['suggestion'];
+      if (!resolved?.value) {
+        const ranked = rankStoredAnswers(field.label, answerCandidates(field, payload.answers, payload.answerContext), 1);
+        if (ranked.length > 0 && ranked[0].score >= 0.5) closest = { text: ranked[0].answer.answer, score: ranked[0].score, source: 'answer' };
+      }
+      field.suggestion = closest;
+      const value = await approved(field, resolved?.value || null, null, 'answer');
+      if (value !== null) await writeApplicantAnswer(field, value);
+      else if (field.statusReason === 'applicant_skipped' && closest) field.suggestion = closest;
+      return;
+    }
     if (resolved?.reviewOnly) {
       field.status = 'skipped';
       field.statusReason = 'answer_requires_review';
       field.answerId = resolved.answerId;
       field.suggestion = { text: resolved.value, score: 1, source: 'answer' };
       emptyFields.push(field);
-      continue;
+      return;
     }
     if (!resolved || !resolved.value) {
       field.status = 'failed';
@@ -464,11 +594,18 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
         field.suggestion = { text: ranked[0].answer.answer, score: ranked[0].score, source: 'answer' };
       }
       emptyFields.push(field);
-      continue;
+      return;
     }
 
-    const valToSet = stripPhonePrefix(field, resolved.value);
+    const proposedValue = stripPhonePrefix(field, resolved.value);
     const hint = resolveDictionaryHint(resolved.canonical, resolved.answerCategory, field.label);
+    const valToSet = await approved(field, proposedValue, resolved, 'answer');
+    if (valToSet === null) return;
+    if (valToSet !== proposedValue) {
+      // The applicant changed the proposal: it is their answer, not the profile's.
+      await writeApplicantAnswer(field, valToSet);
+      return;
+    }
 
     // 3. Fill under the verified-fill contract
     try {
@@ -488,6 +625,69 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
       field.statusReason = 'exception';
       emptyFields.push(field);
     }
+  };
+
+  const markCancelled = (field: FormField) => {
+    if (field.status) return;
+    field.status = 'skipped';
+    field.statusReason = 'run_cancelled';
+    emptyFields.push(field);
+  };
+
+  // Only the generic adapter records a field's canonical key at discovery; the address rule needs it everywhere.
+  const canonicalOf = (field: FormField) => field.canonical ?? mapElementToCanonical(field.element, { labelText: field.label }).canonical;
+  for (const unit of confirm ? proposalUnits(fields, canonicalOf) : fields.map(field => ({ fields: [field] } as ProposalUnit))) {
+    if (cancelled) {
+      unit.fields.forEach(markCancelled);
+      continue;
+    }
+    if (unit.fields.length === 1) {
+      await processField(unit.fields[0]);
+      continue;
+    }
+    // A group (a job, a school, an address) is asked about once. First every line is looked up;
+    // lines that need no card (already answered, not answerable) finish here.
+    const lines: Array<{ field: FormField; value: string | null; source: FillSource | undefined }> = [];
+    pause = async (field, value, source) => {
+      lines.push({ field, value, source });
+      return null;
+    };
+    try {
+      for (const field of unit.fields) await processField(field);
+    } finally {
+      pause = askNow;
+    }
+    if (lines.length === 0) continue;
+    if (lines.length === 1) {
+      await processField(lines[0].field);
+      continue;
+    }
+    const decision = await confirm!({ fields: lines.map(l => l.field), values: lines.map(l => l.value), sources: lines.map(l => l.source), kind: 'answer', title: unit.title });
+    if (decision.action === 'cancel') {
+      cancelled = true;
+      lines.forEach(l => markCancelled(l.field));
+      continue;
+    }
+    // The lines are not independent: writing a country can replace the state control. So they
+    // are written in order, and each line's control and answer are looked up again just before.
+    pause = async field => {
+      const i = lines.findIndex(l => l.field === field);
+      return decision.action === 'skip' ? decision : { action: 'fill', values: [decision.values[i] ?? ''] };
+    };
+    try {
+      for (const line of lines) await processField(line.field);
+    } finally {
+      pause = askNow;
+    }
+    // An approved line whose control an earlier line replaced is written in the next pass,
+    // from the approval already given.
+    if (decision.action === 'fill' && payload.carried) {
+      lines.forEach((line, i) => {
+        if (line.field.statusReason === 'control_replaced' && line.field.questionKey && decision.values[i]) {
+          payload.carried!.set(line.field.questionKey, decision.values[i]);
+        }
+      });
+    }
   }
 
   // Some pages roll a value back asynchronously. Preserve the discrepancy for review.
@@ -501,5 +701,5 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
     }
   }
 
-  return { filledFields, emptyFields, fieldValuesSnapshot: snapshot, verifiedCount, unverifiedCount };
+  return { filledFields, emptyFields, fieldValuesSnapshot: snapshot, verifiedCount, unverifiedCount, ...(cancelled ? { cancelled } : {}) };
 }

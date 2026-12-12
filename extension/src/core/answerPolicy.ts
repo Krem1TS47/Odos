@@ -17,6 +17,12 @@ export function scopeForKind(kind: AnswerScopeKind, context: AnswerContext): Ans
   return undefined;
 }
 
+/** Facts about the applicant that read the same on every employer's form. An answer to one of
+ * these is worth reusing everywhere; everything else stays with the application it was given on. */
+const PERSONAL_FACT = /\b(gender|pronouns?|race|ethnicit(?:y|ies)|hispanic|latin[oax]|veteran|military (?:status|service)|disabilit(?:y|ies)|transgender|sexual orientation|lgbtq?|(?:at least|over|under) (?:16|18|21)\b|(?:16|18|21) years|linkedin|github|portfolio|personal website|how did you (?:hear|find|learn)|where did you (?:hear|find|learn))\b/i;
+/** Legal questions keep the jurisdiction they were asked in. */
+const JURISDICTION = /\b(authori[sz]|sponsor|visa|citizen|eligib|work permit|right to work)/i;
+
 /** Learning on a job page is local unless the question clearly identifies a personal fact. */
 export function scopeForQuestion(question: string, context: AnswerContext): AnswerScope | undefined {
   if (/\b(employer|company|organization|organisation|relatives?|relat(?:ed|ionship)|previously (?:worked|employed)|worked (?:here|for)|employed (?:here|by))\b/i.test(question)) {
@@ -25,6 +31,7 @@ export function scopeForQuestion(question: string, context: AnswerContext): Answ
   if (/^(?:(?:what (?:is|are)|please (?:enter|provide)) your )?(?:(?:legal |first |middle |last |full |preferred )?name|e-?mail(?: address)?|phone(?: number)?|street address|postal code|pronouns|linkedin(?: url)?|github(?: url)?)[?*.:\s]*$/i.test(question.trim())) {
     return undefined;
   }
+  if (PERSONAL_FACT.test(question) && !JURISDICTION.test(question)) return undefined;
   return scopeForKind('application', context);
 }
 

@@ -8,6 +8,15 @@
  *
  * Stops (never submits): single-page ATS, review page, required fields unanswered, validation
  * errors, no safe Next button, page did not change, page limit, auto-advance off, cancelled.
+ *
+ * Interactive fill (settings.fillMode 'interactive'): the engine asks before each answer through
+ * `confirmCard`, and every step ends in a stop. `step_done` is the clean one: its Continue, or
+ * the applicant's own Next, moves on.
+ *
+ *   filling ─► awaiting card ─┬─ approve | edit | skip ─► filling ─► … ─► stop (step_done | …)
+ *                             ├─ panel closed ──────────► run cancelled
+ *                             ├─ Submit or Next pressed ► card withdrawn ─► stop, saying why
+ *                             └─ page changed ──────────► run ends: "press Fill again"
  * When advancing may reload the page, the background is asked to resume this run on the next
  * load (RunContinuation), so server-rendered wizards keep the same application record.
  */
@@ -16,30 +25,35 @@ import { AtsAdapter, FormField } from '../adapters/types';
 import { findMatchingAdapter } from '../adapters';
 import { attachApplicationDocument, fillFieldWithValue } from '../autofillEngine';
 import type { ReviewPanelController, PageStatus } from '../ui/panel';
+import type { Decision as CardDecision, Proposal, RowPlan } from '../proposal';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
-import { resolveDictionaryHint } from '../../core/fieldSchema';
+import { resolveCanonicalValue, resolveDictionaryHint } from '../../core/fieldSchema';
+import { applyProfileSet } from '../../core/profileSets';
 import { isElementVisible, waitForSettle } from '../../core/dom';
 import { documentForRole, roleForUpload } from '../../core/applicationDocuments';
 import { scopeForKind, scopeForQuestion, type AnswerContext } from '../../core/answerPolicy';
 import { manualStateReadable } from '../adapters/questionInventory';
 import { BUILD_ID } from '../../core/buildInfo';
 import { isSameJobUrl } from '../../core/dedupe';
-import { Application, DocumentRole, Job } from '../../core/models';
+import { Application, DocumentRole, Job, Profile } from '../../core/models';
 import { clickAdvanceButton, controlText, describeStop, isSafeToAdvance, NEXT_TEXT, StopReason, waitForPageChange } from '../../core/navigation';
 import { isSubmitControl } from '../submitGuard';
 import { checkBeforeNext, fillCurrentPage, refreshCurrentPage, formIsUpdating, PageFillResult } from './pageFill';
 import { acceptCurrentAnswer, collectManualEdits, hasAnswer, hasPartialAnswer, isValidAnswer, readFieldValue, verifyFieldCommit, ManualEdit, snapshotAnswers } from './fieldValues';
-import { watchApplicationReview } from './singlePageReview';
+import { ACTION_SELECTOR, isFinalApplicationAction, watchApplicationReview } from './singlePageReview';
+import { receiptSelectors, watchApplicationConfirmation } from '../adapters/confirmation';
 import { attachLearningListeners } from './learning';
 import {
   armContinuation,
+  armSubmission,
   disarmContinuation,
   getApplicationRecord,
   getSubmissionMarker,
   getPageData,
   getResumeFile,
   setApplicationDocument,
+  setApplicationProfileSet,
   logPrefilledApplication,
   logSubmission,
   openSubmittedApplication,
@@ -47,15 +61,20 @@ import {
   ResumeFile,
   RunContinuation,
   saveAnswer,
-  semanticMatch
+  semanticMatch,
+  type SubmissionSnapshot
 } from './messaging';
 
 const PAGE_CHANGE_TIMEOUT_MS = 15000;
+
+/** E4: what the applicant decided on a step's cards. Counts only, never values. */
+export interface CardCounts { approved: number; edited: number; skipped: number; dropped: number }
 
 export interface PageRecord {
   index: number;
   title: string;
   fill: PageFillResult;
+  cards?: CardCounts;
 }
 
 export interface Decision {
@@ -119,10 +138,15 @@ export class ApplicationRun {
 
   private adapter!: AtsAdapter;
   private data!: PageData;
+  /** The saved profile with the chosen set of country-specific details applied. */
+  private profile!: Profile;
+  private profileSetLabel?: string;
   private job!: Partial<Job>;
   private application!: Application;
   private isDuplicate = false;
   private stopConfirmation?: () => void;
+  private stopFinalAction?: () => void;
+  private submissionAttempt?: { snapshot: SubmissionSnapshot; saved: Promise<void> };
   private documents: Partial<Record<DocumentRole, ResumeFile>> = {};
   private pages: PageRecord[] = [];
   private panel: ReviewPanelController | null = null;
@@ -141,6 +165,21 @@ export class ApplicationRun {
   private displayedReview = '';
   private clickingNext = false;
   private stopBusyGuard?: () => void;
+  /** A card is on screen and the run is waiting for the applicant, possibly for minutes. */
+  private awaitingCard = false;
+  /** The applicant pressed the form's Submit or Next while a card waited. */
+  private interrupted?: 'Submit' | 'Next';
+  private pageChanged = false;
+  private cardCounts: CardCounts = { approved: 0, edited: 0, skipped: 0, dropped: 0 };
+  /** The applicant's last trusted key press since the previous card was in the form (E2 focus rule). */
+  private typedInForm = false;
+  private stopWatchingTyping?: () => void;
+  /** The step (by page signature) on which the applicant said not to add rows. */
+  private rowsDeclinedOn?: string;
+
+  private get interactive(): boolean {
+    return this.data.settings.fillMode === 'interactive';
+  }
 
   get isRunning(): boolean {
     return this.running;
@@ -191,20 +230,23 @@ export class ApplicationRun {
       this.stopSinglePageReview = watchApplicationReview(
         () => location.href === url.href || isSameJobUrl(url.href, location.href) ? this.adapter.applicationRoot!(document) : null,
         form => this.currentPage?.fill.fields.some(f => form.contains(f.element)) ?? false,
-        submitting => this.checkSinglePage(submitting)
+        (submitting, trusted) => this.checkSinglePage(submitting, trusted),
+        () => this.captureSubmissionAttempt()
       );
     }
     if (this.adapter.id !== 'workday') {
       const roles: DocumentRole[] = ['resume', 'cover_letter', 'other'];
       await Promise.all(roles.map(role => this.loadDocument(role)));
     }
-    if (this.cancelled) return this.stoppedMessage();
-    this.observeConfirmation();
+    if (this.cancelled || !await this.chooseProfileSet()) return this.stoppedMessage();
+    if (!this.stopSinglePageReview) this.watchFinalAction(url);
     if (this.adapter.id === 'workday') {
       const holdNext = (event: Event) => {
         if (!this.running || this.clickingNext) return;
         const next = this.adapter.navigation.findNextButton(document);
         if (next && event.composedPath().includes(next) && NEXT_TEXT.test(controlText(next))) {
+          // Held as before, but the waiting card ends and the step summary says why.
+          if (this.awaitingCard && event.isTrusted) this.interruptCard('Next');
           event.preventDefault();
           event.stopImmediatePropagation();
         }
@@ -214,6 +256,51 @@ export class ApplicationRun {
     }
 
     return this.loop({ fillFirst: true });
+  }
+
+  /**
+   * With more than one set of details saved (a US and a Canadian address, say), the applicant
+   * says which one this application uses before anything is typed. The answer is kept on the
+   * application, so later steps and reruns do not ask again. False when they closed the panel.
+   */
+  private async chooseProfileSet(change = false): Promise<boolean> {
+    // The question is worded in the review bundle, which has room for the country tables.
+    const question = this.Panel.profileSetQuestion(this.data.profile, this.job);
+    const choices = question?.choices ?? [];
+    let id = change ? undefined : this.application.profileSetId;
+    if (question && !choices.some(choice => choice.id === id)) {
+      if (!this.panel) this.showWorking('');
+      id = await this.panel!.ask(question) ?? undefined;
+      if (!id || this.cancelled) return false;
+      try {
+        this.application = await setApplicationProfileSet(this.application.id, id);
+      } catch (err) {
+        console.warn('[Odos] Could not remember which details to use:', err);
+      }
+    }
+    this.profile = applyProfileSet(this.data.profile, id);
+    this.profileSetLabel = choices.find(choice => choice.id === id)?.label;
+    return true;
+  }
+
+  /** Panel "Change": pick another set, then replace the answers on this step that came from it. */
+  private async changeProfileSet(): Promise<void> {
+    const page = this.currentPage;
+    if (this.running || !page || !await this.chooseProfileSet(true)) return;
+    this.running = true;
+    try {
+      this.showWorking('Updating your details…');
+      for (const f of page.fill.fields) {
+        if (!f.canonical || (f.source !== 'profile' && hasAnswer(f))) continue;
+        const value = resolveCanonicalValue(f.canonical, this.profile, this.data.answers, { rowIndex: f.rowIndex, question: f.label, jobCountry: this.job.location });
+        if (!value || value === f.matchedValue) continue;
+        await this.fillFromPanel(f, value, false);
+        if (f.source === 'manual') f.source = 'profile';
+      }
+    } finally {
+      this.running = false;
+    }
+    this.stop(this.checkNavigation(page));
   }
 
   blockSubmitted(): string {
@@ -238,12 +325,16 @@ export class ApplicationRun {
 
   cancel(keepReceiptListener = false): void {
     this.cancelled = true;
-    if (!keepReceiptListener) this.stopConfirmation?.();
+    if (!keepReceiptListener) {
+      this.stopConfirmation?.();
+      this.stopFinalAction?.();
+      this.stopSinglePageReview?.();
+    }
     this.stopManualNext?.();
     this.stopWatchingEdits?.();
     this.stopBusyGuard?.();
-    this.stopSinglePageReview?.();
     this.stopLearning?.();
+    this.stopWatchingTyping?.();
     disarmContinuation();
   }
 
@@ -255,6 +346,8 @@ export class ApplicationRun {
     this.running = true;
     try {
       let fill = opts.fillFirst;
+      // Interactive fill moves on only when asked: Continue allows one step, a new step none.
+      let mayAdvance = !opts.fillFirst;
       const pageLimit = (opts.fillFirst ? 0 : this.pages.length) + this.data.settings.maxPagesPerRun;
       for (;;) {
         if (this.cancelled) return this.stoppedMessage();
@@ -263,6 +356,12 @@ export class ApplicationRun {
         else if (this.adapter.id === 'workday' || !this.adapter.navigation.multiPage) {
           const page = this.currentPage;
           for (const f of page.fill.fields) {
+            if (f.statusReason === 'run_cancelled' && this.interactive && !hasAnswer(f)) {
+              // Its card was never shown: Submit or Next ended the questions early. Ask it now.
+              f.status = undefined;
+              f.statusReason = 'question_added';
+              continue;
+            }
             if (f.status !== 'failed' && f.status !== 'skipped') continue;
             if (f.statusReason === 'existing_answer') continue;
             if (hasAnswer(f)) acceptCurrentAnswer(f);
@@ -272,13 +371,25 @@ export class ApplicationRun {
         }
         fill = true;
         if (this.cancelled) return this.stoppedMessage();
+        if (this.pageChanged) return this.endAfterPageChange();
 
         const page = this.currentPage!;
         const pageLimitReached = this.pages.length >= pageLimit;
-        const decision = decideNextStep(this.adapter, page, { autoAdvance: this.data.settings.autoAdvancePages, pageLimitReached, reviewed: this.optionalReviewed });
+        const interactive = this.interactive;
+        // A question the applicant skipped on its card has been reviewed; it is not asked about again.
+        if (interactive) for (const f of page.fill.fields) if (f.statusReason === 'applicant_skipped' && !f.required) this.optionalReviewed.add(f);
+        let decision = decideNextStep(this.adapter, page, { autoAdvance: interactive || this.data.settings.autoAdvancePages, pageLimitReached, reviewed: this.optionalReviewed });
+        if (interactive && decision.action === 'advance' && (!mayAdvance || this.interrupted)) {
+          decision = { action: 'stop', reason: 'step_done', message: describeStop('step_done'), next: decision.next };
+        }
+        mayAdvance = false;
+        if (this.interrupted) {
+          decision = { ...decision, message: `Odos stopped asking because you pressed ${this.interrupted}. ${decision.message}` };
+          this.interrupted = undefined;
+        }
 
         if (decision.action === 'stop') {
-          if (decision.reason === 'manual_next' && this.adapter.id !== 'workday') await armContinuation(this.continuationFor(page));
+          if ((decision.reason === 'manual_next' || decision.reason === 'step_done') && this.adapter.id !== 'workday') await armContinuation(this.continuationFor(page));
           if (this.cancelled) { disarmContinuation(); return this.stoppedMessage(); }
           return this.stop(decision);
         }
@@ -307,22 +418,124 @@ export class ApplicationRun {
   private fillInput() {
     return {
       adapter: this.adapter,
-      profile: this.data.profile,
+      profile: this.profile,
       answers: this.data.answers,
       answerContext: this.answerContext,
       documentSelections: this.application.documentSelections,
       documents: this.documents,
       resumeFile: this.documents.resume || null,
-      semanticMatch: semanticMatch
+      semanticMatch: semanticMatch,
+      confirm: this.interactive ? (proposal: Proposal) => this.confirmCard(proposal) : undefined,
+      confirmRows: this.interactive ? (plan: RowPlan) => this.confirmRows(plan) : undefined
     };
+  }
+
+  /** Shows something that waits for the applicant, for as long as they take. */
+  private async awaitApplicant<T>(show: (focus: boolean) => Promise<T>): Promise<T> {
+    // A pick on the page while a card waits must not also be offered for saving.
+    this.stopLearning?.();
+    this.stopLearning = null;
+    this.watchTyping();
+    const nav = this.adapter.navigation;
+    const before = nav.pageSignature(document);
+    // Nothing else notices a step change during a fill; a card about the old step must not stay.
+    const watcher = setInterval(() => {
+      if (nav.pageSignature(document) === before) return;
+      this.pageChanged = true;
+      this.panel?.cancelCard();
+    }, 400);
+    this.awaitingCard = true;
+    try {
+      return await show(!this.typedInForm);
+    } finally {
+      this.awaitingCard = false;
+      this.typedInForm = false;
+      clearInterval(watcher);
+    }
+  }
+
+  /** Interactive fill: asked before the form's Add button is pressed. A "no" holds for the step. */
+  private async confirmRows(plan: RowPlan): Promise<boolean> {
+    if (this.cancelled || this.interrupted || this.pageChanged || !this.panel) return false;
+    const step = this.adapter.navigation.pageSignature(document);
+    if (this.rowsDeclinedOn === step) return false;
+    const answer = await this.awaitApplicant(focus => this.panel!.proposeRows(plan, { focus }));
+    if (answer === false) this.rowsDeclinedOn = step;
+    return answer === true;
+  }
+
+  /**
+   * Interactive fill: the engine calls this after it has looked an answer up and before it
+   * writes. The run waits here for as long as the applicant takes.
+   */
+  private async confirmCard(proposal: Proposal): Promise<CardDecision> {
+    if (this.cancelled || this.interrupted || this.pageChanged || !this.panel) return { action: 'cancel' };
+    const decision = await this.awaitApplicant(focus => this.panel!.propose(proposal, { focus }));
+    if (decision.action === 'cancel') return decision;
+    const counts = this.cardCounts;
+    if (proposal.fields.some(f => !f.element.isConnected)) counts.dropped++;
+    else if (decision.action === 'skip') counts.skipped++;
+    else if (decision.values.some((value, i) => value !== (proposal.values[i] ?? ''))) counts.edited++;
+    else counts.approved++;
+    if (decision.action === 'fill') await this.rememberCardAnswers(proposal, decision.values, decision.remember);
+    return decision;
+  }
+
+  private async rememberCardAnswers(proposal: Proposal, values: string[], remember: boolean[] = []): Promise<void> {
+    let saved = false;
+    for (const [i, field] of proposal.fields.entries()) {
+      if (!remember[i] || !values[i] || !field.label) continue;
+      if (await saveAnswer({ question: field.label, answer: values[i], answerId: field.answerId, scope: scopeForQuestion(field.label, this.answerContext) })) saved = true;
+      // E1: the answer is still entered on the form; only keeping it for next time failed.
+      else this.panel?.notify('Couldn’t save that answer for next time. It was still entered on the form.');
+    }
+    if (saved) this.data.answers = (await getPageData()).answers;
+  }
+
+  /** Withdraws the waiting card because the applicant pressed the form's own Submit or Next. */
+  private interruptCard(pressed: 'Submit' | 'Next'): void {
+    this.interrupted = pressed;
+    this.panel?.cancelCard();
+  }
+
+  /** E2 focus rule: a new card must not take focus from an applicant who is typing in the form. */
+  private watchTyping(): void {
+    if (this.stopWatchingTyping) return;
+    const onKey = (event: Event) => {
+      if (event.isTrusted) this.typedInForm = (event.target as Element | null)?.id !== 'odos-review-panel-host';
+    };
+    document.addEventListener('keydown', onKey, true);
+    this.stopWatchingTyping = () => {
+      document.removeEventListener('keydown', onKey, true);
+      this.stopWatchingTyping = undefined;
+    };
+  }
+
+  /** The step changed under a waiting card. Its questions belong to a page that is gone. */
+  private endAfterPageChange(): string {
+    const message = 'The page changed while Odos was waiting for your answer. Press Fill again to carry on from here.';
+    this.cancel(true);
+    this.lastStop = { action: 'stop', reason: 'cancelled', message };
+    this.openPanel([], [], { pageNumber: this.pageOffset + this.pages.length, title: this.adapter.navigation.pageTitle(document), message, working: false });
+    return message;
+  }
+
+  private cardSummary(): string {
+    const lines = this.pages.filter(p => p.cards && Object.values(p.cards).some(Boolean))
+      .map(p => `  page ${p.index}: approved ${p.cards!.approved}, edited ${p.cards!.edited}, skipped ${p.cards!.skipped}, dropped ${p.cards!.dropped}`);
+    return lines.length ? `\nCards (asked before filling)\n${lines.join('\n')}` : '';
   }
 
   private async fillPage(): Promise<void> {
     this.optionalReviewed.clear();
     this.stopLearning?.();
     this.stopWatchingEdits?.();
+    this.showWorking(this.interactive ? 'Looking up your answers…' : 'Filling in your saved answers…');
+    const cards = this.cardCounts = { approved: 0, edited: 0, skipped: 0, dropped: 0 };
+    const index = this.pageOffset + this.pages.length + 1;
+    const title = this.adapter.navigation.pageTitle(document);
     const fill = await fillCurrentPage(this.fillInput());
-    const page: PageRecord = { index: this.pageOffset + this.pages.length + 1, title: this.adapter.navigation.pageTitle(document), fill };
+    const page: PageRecord = { index, title, fill, cards };
     this.pages.push(page);
     this.Panel.reportFields(fill.fields, this.adapter.id, true);
   }
@@ -368,8 +581,13 @@ export class ApplicationRun {
        f.matchedValue, f.status === 'unverified' ? readFieldValue(f) : null])]);
   }
 
-  private checkSinglePage(submitting: boolean): boolean {
+  private checkSinglePage(submitting: boolean, trusted = false): boolean {
     if (this.cancelled || this.submissionRecorded) return true;
+    if (this.awaitingCard) {
+      // This press is held: the card ends, the step is checked, and the summary says why.
+      if (submitting && trusted) this.interruptCard('Submit');
+      return false;
+    }
     const page = this.currentPage;
     if (!page || this.running || this.recordingSubmission) return false;
     const decision = this.checkNavigation(page);
@@ -401,32 +619,32 @@ export class ApplicationRun {
     return `Odos filled ${filled} fields${pagesText}${check}. ${decision.message}${page?.title ? ` [${page.title}]` : ''}`;
   }
 
-  private renderPanel(decision: Decision): void {
-    const page = this.currentPage;
-    if (!page) return;
-    const captcha = this.adapter.detectCaptcha ? this.adapter.detectCaptcha(document) : detectPageCaptcha(document);
-    const status = this.pageStatus(page, decision);
-    if (!this.adapter.navigation.multiPage) this.displayedReview = this.reviewState(page, decision);
+  /** The panel opens as soon as Odos starts on a page, so the applicant sees what is happening. */
+  private showWorking(message: string): void {
+    const status: PageStatus = { pageNumber: this.pageOffset + this.pages.length + 1, title: this.adapter.navigation.pageTitle(document), message, working: true };
+    if (this.panel) this.panel.setStatus(status);
+    else this.openPanel([], [], status);
+  }
 
-    this.panel?.destroy();
-    this.panel = new this.Panel({
+  private openPanel(filledFields: FormField[], emptyFields: FormField[], status: PageStatus): void {
+    const options = {
       job: this.job,
       application: this.application,
       atsName: this.adapter.name,
-      filledFields: page.fill.filledFields,
-      emptyFields: page.fill.emptyFields,
-      captcha,
+      filledFields,
+      emptyFields,
+      captcha: this.adapter.detectCaptcha ? this.adapter.detectCaptcha(document) : detectPageCaptcha(document),
       isDuplicate: this.isDuplicate,
       pageStatus: status,
-      onContinue: status.canContinue ? () => void this.resume() : undefined,
+      onContinue: () => void this.resume(),
       onConfirmSubmitted: () => this.markSubmitted(false),
       onViewApplication: () => openSubmittedApplication(this.application.id),
       onUndoPrefill: () => this.undoCurrentPage(),
       documents: this.data.profile.resumes,
-      onChooseDocument: (field, id) => this.chooseDocument(field, id),
-      onFillField: (field, value, remember, scope) => this.fillFromPanel(field, value, remember, scope),
+      onChooseDocument: (field: FormField, id: string | null) => this.chooseDocument(field, id),
+      onFillField: (field: FormField, value: string, remember: boolean, scope?: 'personal' | 'employer' | 'application') => this.fillFromPanel(field, value, remember, scope),
       answerContext: this.answerContext,
-      onAcceptCurrent: field => {
+      onAcceptCurrent: (field: FormField) => {
         if (field.missingFromStep) {
           field.removalReviewed = true;
           return true;
@@ -451,11 +669,26 @@ export class ApplicationRun {
       onSaveAnswers: async (edits: ManualEdit[]) => {
         for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext) });
       },
+      profileSet: this.profileSetLabel ? { label: this.profileSetLabel, onChange: () => void this.changeProfileSet() } : undefined,
       onClose: () => { this.cancel(true); this.panel = null; },
-      getDiagnostics: () => this.Panel.reportFields(this.allFields, this.adapter.id),
+      getDiagnostics: () => this.Panel.reportFields(this.allFields, this.adapter.id) + this.cardSummary(),
       buildId: BUILD_ID
-    });
-    this.panel.render();
+    };
+    // One panel for the whole run: rebuilding it at every stop reopened a minimized panel and
+    // left the previous step's questions on screen while the next step was being filled.
+    if (this.panel) this.panel.update(options);
+    else {
+      this.panel = new this.Panel(options);
+      this.panel.render();
+    }
+  }
+
+  private renderPanel(decision: Decision): void {
+    const page = this.currentPage;
+    if (!page) return;
+    const status = this.pageStatus(page, decision);
+    if (!this.adapter.navigation.multiPage) this.displayedReview = this.reviewState(page, decision);
+    this.openPanel(page.fill.filledFields, page.fill.emptyFields, status);
     this.stopWatchingEdits?.();
     this.watchApplicantEdits(page);
     this.stopManualNext?.();
@@ -471,7 +704,7 @@ export class ApplicationRun {
       message: decision.message,
       readyToSubmit: decision.reason === 'single_page' || decision.reason === 'review_page',
       recheck: !this.adapter.navigation.multiPage,
-      canContinue: !this.adapter.navigation.multiPage || ['needs_input', 'review_fields', 'validation_errors', 'did_not_advance', 'page_limit'].includes(decision.reason || ''),
+      canContinue: !this.adapter.navigation.multiPage || ['needs_input', 'review_fields', 'validation_errors', 'did_not_advance', 'page_limit', 'step_done'].includes(decision.reason || ''),
       working: false
     };
   }
@@ -519,7 +752,7 @@ export class ApplicationRun {
         this.stop(decision);
         return;
       }
-      if (!this.data.settings.autoAdvancePages) {
+      if (!this.data.settings.autoAdvancePages && !this.interactive) {
         this.stopManualNext?.();
         this.stopWatchingEdits?.();
         return;
@@ -621,12 +854,9 @@ export class ApplicationRun {
     if (this.submissionRecorded) return true;
     if (this.recordingSubmission || !this.application) return false;
     this.recordingSubmission = true;
-    this.stopConfirmation?.();
-    const saved = await logSubmission({
-      applicationId: this.application.id,
-      submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || [], this.currentPage?.index, this.currentPage?.title) },
-      resumeId: documentForRole(this.data.profile, this.application.documentSelections, 'resume')?.id
-    });
+    const attempt = auto ? this.submissionAttempt : undefined;
+    await attempt?.saved;
+    const saved = await logSubmission(attempt?.snapshot ?? this.submissionSnapshot());
     this.recordingSubmission = false;
     if (!saved) {
       this.panel?.setStatus({
@@ -635,6 +865,8 @@ export class ApplicationRun {
       });
       return false;
     }
+    this.stopConfirmation?.();
+    this.stopFinalAction?.();
     this.submissionRecorded = true;
     if (this.panel) {
       if (auto) this.panel.showSubmittedNotice();
@@ -647,20 +879,49 @@ export class ApplicationRun {
     return true;
   }
 
-  private observeConfirmation(): void {
-    const check = () => {
-      if (this.adapter.confirmationDetected(new URL(window.location.href), document)) {
-        this.markSubmitted(true);
-      }
+  private submissionSnapshot(): SubmissionSnapshot {
+    return {
+      applicationId: this.application.id,
+      submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || [], this.currentPage?.index, this.currentPage?.title) },
+      resumeId: documentForRole(this.data.profile, this.application.documentSelections, 'resume')?.id
     };
-    const observer = new MutationObserver(check);
-    observer.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('popstate', check);
-    window.addEventListener('hashchange', check);
-    this.stopConfirmation = () => {
-      observer.disconnect();
-      window.removeEventListener('popstate', check);
-      window.removeEventListener('hashchange', check);
+  }
+
+  private captureSubmissionAttempt(): void {
+    if (this.submissionRecorded || this.recordingSubmission ||
+        this.adapter.confirmationDetected(new URL(location.href), document)) return;
+    const snapshot = this.submissionSnapshot();
+    const saved = armSubmission(snapshot, receiptSelectors[this.adapter.id]);
+    this.submissionAttempt = { snapshot, saved };
+    this.stopConfirmation?.();
+    const stop = watchApplicationConfirmation(() => {
+      if (this.adapter.confirmationDetected(new URL(location.href), document)) void this.markSubmitted(true);
+    });
+    const timer = setTimeout(stop, 120_000);
+    this.stopConfirmation = () => { stop(); clearTimeout(timer); };
+  }
+
+  private watchFinalAction(startUrl: URL): void {
+    const onAction = (event: Event) => {
+      if (!event.isTrusted || event.defaultPrevented || (this.running && !this.awaitingCard) || !this.adapter.navigation.isFinalPage(document)) return;
+      if (location.href !== startUrl.href && !isSameJobUrl(startUrl.href, location.href)) return;
+      const button = event instanceof SubmitEvent ? event.submitter :
+        event.target instanceof Element ? event.target.closest(ACTION_SELECTOR) : null;
+      if (!button || !isFinalApplicationAction(button)) return;
+      const root = this.adapter.applicationRoot?.(document);
+      if (this.adapter.id !== 'workday' && root && !root.contains(button)) return;
+      if (this.adapter.id === 'workday' &&
+          !button.matches('[data-automation-id="pageFooterNextButton"], [data-automation-id="bottom-navigation-next-button"]') &&
+          !button.closest('[data-automation-id="form-page"]')) return;
+      // A card was waiting: the applicant's Submit ends the questions and is recorded as usual.
+      if (this.awaitingCard) this.interruptCard('Submit');
+      this.captureSubmissionAttempt();
+    };
+    window.addEventListener('click', onAction, true);
+    window.addEventListener('submit', onAction, true);
+    this.stopFinalAction = () => {
+      window.removeEventListener('click', onAction, true);
+      window.removeEventListener('submit', onAction, true);
     };
   }
 

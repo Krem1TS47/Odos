@@ -104,6 +104,7 @@ export const CANONICAL_DICTIONARY: Partial<Record<CanonicalField, string>> = {
   eeo_veteran: 'veteran',
   eeo_disability: 'disability',
   country: 'country',
+  state: 'region',
   phone_country: 'country',
   relocation: 'boolean'
 };

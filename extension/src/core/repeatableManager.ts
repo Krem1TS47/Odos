@@ -8,9 +8,12 @@
  * Invariant 1: Strictly verifies every clicked button is not a submit control.
  */
 
-import { assertNotSubmitControl } from '../content/submitGuard';
+import { isSubmitControl } from '../content/submitGuard';
 import { Profile } from './models';
-import { waitForCondition } from './dom';
+import { isElementVisible, waitForCondition } from './dom';
+
+export const WORKDAY_EXPERIENCE_SECTION = '[data-automation-id="workExperienceSection"], [data-automation-id="work-experience-section"], [data-automation-id="workExperience"]';
+export const WORKDAY_EXPERIENCE_ROW = '[data-automation-id^="workExperience-"], [data-automation-id^="work-experience-"]';
 
 /** Upper bound for a row to appear after clicking Add. */
 export const ADD_ROW_WAIT_MS = 1000;
@@ -34,9 +37,9 @@ export const REPEATABLE_CONFIGS: RepeatableSectionConfig[] = [
   },
   {
     type: 'experience',
-    containerSelector: '[data-automation-id="workExperienceSection"]',
-    itemSelector: '[data-automation-id^="workExperience-"]',
-    addButtonSelector: '[data-automation-id="workExperienceSection"] button[data-automation-id="Add"], button[data-automation-id="addWorkExperience"]',
+    containerSelector: WORKDAY_EXPERIENCE_SECTION,
+    itemSelector: WORKDAY_EXPERIENCE_ROW,
+    addButtonSelector: 'button[data-automation-id="addWorkExperience"]',
     textRegex: /add\s*(another)?\s*(work\s*experience|experience|job|employment)/i
   },
   {
@@ -74,20 +77,23 @@ export const REPEATABLE_CONFIGS: RepeatableSectionConfig[] = [
 /**
  * Finds an "Add" button for a given section type using selectors or button text heuristics.
  */
-export function findAddButton(doc: ParentNode, config: RepeatableSectionConfig): HTMLButtonElement | HTMLElement | null {
+export function findAddButton(doc: ParentNode, config: RepeatableSectionConfig): HTMLElement | null {
+  const available = (button: HTMLElement) => !button.closest('[inert],:disabled,[aria-disabled="true"]') && isElementVisible(button) && !isSubmitControl(button);
   // 1. Selector match
-  const directBtn = doc.querySelector<HTMLElement>(config.addButtonSelector);
+  const directBtn = Array.from(doc.querySelectorAll<HTMLElement>(config.addButtonSelector)).find(available);
   if (directBtn) {
     return directBtn;
   }
 
   // 2. Container search
-  const container = doc.querySelector(config.containerSelector);
+  const container = repeatContainer(doc, config);
   if (container) {
     const btns = Array.from(container.querySelectorAll<HTMLElement>('button, a, [role="button"]'));
     for (const b of btns) {
-      const text = (b.textContent || b.getAttribute('aria-label') || '').trim();
-      if (config.textRegex && config.textRegex.test(text)) {
+      if (!available(b)) continue;
+      const labels = [b.textContent?.trim() || '', b.getAttribute('aria-label')?.trim() || ''];
+      if (labels.some(text => config.textRegex?.test(text) ||
+          config.containerSelector === WORKDAY_EXPERIENCE_SECTION && /^\+?\s*add(?: another)?$/i.test(text))) {
         return b;
       }
       if (b.getAttribute('data-automation-id') === 'Add' || b.getAttribute('data-automation-id') === 'add-button') {
@@ -101,6 +107,7 @@ export function findAddButton(doc: ParentNode, config: RepeatableSectionConfig):
   if (config.textRegex) {
     const allButtons = Array.from(doc.querySelectorAll<HTMLElement>('button, a[role="button"], span[role="button"]'));
     for (const b of allButtons) {
+      if (!available(b)) continue;
       const text = (b.textContent || b.getAttribute('aria-label') || '').trim();
       if (!config.textRegex.test(text)) continue;
       if (nearestHeadingMatches(b, config.type)) return b;
@@ -144,7 +151,7 @@ export function nearestHeadingMatches(btn: Element, type: RepeatableSectionConfi
  * Counts currently existing item entries for a section in the document.
  */
 export function countExistingItems(doc: ParentNode, config: RepeatableSectionConfig): number {
-  const container = doc.querySelector(config.containerSelector);
+  const container = repeatContainer(doc, config);
   if (!container) return 0;
 
   const items = Array.from(container.querySelectorAll(config.itemSelector));
@@ -155,14 +162,27 @@ export function countExistingItems(doc: ParentNode, config: RepeatableSectionCon
 }
 
 export function isWorkdayRepeatRow(el: Element): boolean {
-  return /^(education|workExperience|website)-(item|\d+)$/.test(el.getAttribute('data-automation-id') || '');
+  return /^(education|workExperience|work-experience|website)-(?:item(?:-\d+)?|\d+)$/i.test(el.getAttribute('data-automation-id') || '');
+}
+
+function repeatContainer(doc: ParentNode, config: RepeatableSectionConfig): Element | undefined {
+  const visible = (el: Element) => !el.closest('[inert]') && isElementVisible(el);
+  const explicit = Array.from(doc.querySelectorAll(config.containerSelector)).find(visible);
+  if (explicit || config.containerSelector !== WORKDAY_EXPERIENCE_SECTION) return explicit;
+  if (!(doc instanceof Element && doc.matches('[data-automation-id="form-page"]')) && !doc.querySelector('[data-automation-id="form-page"]')) return;
+  // Some Workday tenants use the section heading with a plain "Add" control.
+  return Array.from(doc.querySelectorAll('section, fieldset, [role="group"]')).find(section => {
+    if (!visible(section)) return false;
+    const heading = section.querySelector(':scope > h2, :scope > h3, :scope > h4, :scope > legend, :scope > [role="heading"]');
+    return [heading?.textContent, section.getAttribute('aria-label')].some(label => /^(?:work experience|employment history)(?:\s*\(optional\))?$/i.test(label?.trim() || ''));
+  });
 }
 
 /**
  * True when the section container exists, so row counts are meaningful.
  */
 export function isSectionCountable(doc: ParentNode, config: RepeatableSectionConfig): boolean {
-  return doc.querySelector(config.containerSelector) !== null;
+  return Boolean(repeatContainer(doc, config));
 }
 
 /**
@@ -187,8 +207,6 @@ export async function triggerAdditionsForSection(
     const btn = findAddButton(doc, config);
     if (!btn) break;
 
-    assertNotSubmitControl(btn, 'triggerAdditionsForSection');
-
     btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
     btn.click();
@@ -206,6 +224,27 @@ export async function triggerAdditionsForSection(
   }
 
   return added;
+}
+
+/**
+ * How many rows `processDynamicAdditions` would try to add, without pressing anything. These are
+ * upper bounds: a form can refuse a row, and the adding stops there.
+ */
+export function planDynamicAdditions(doc: ParentNode, profile: Profile): { education: number; experience: number; websites: number } {
+  const missing = (type: RepeatableSectionConfig['type'], target: number): number => {
+    if (target <= 0) return 0;
+    for (const cfg of REPEATABLE_CONFIGS.filter((c) => c.type === type)) {
+      if (!isSectionCountable(doc, cfg)) continue;
+      const short = target - countExistingItems(doc, cfg);
+      if (short > 0 && findAddButton(doc, cfg)) return short;
+    }
+    return 0;
+  };
+  return {
+    education: missing('education', (profile.education || []).length),
+    experience: missing('experience', (profile.experience || []).length),
+    websites: missing('website', [profile.contact.linkedin, profile.contact.github, profile.contact.website].filter(Boolean).length)
+  };
 }
 
 /**
