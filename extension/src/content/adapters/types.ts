@@ -97,6 +97,11 @@ export interface FormField {
   source?: FillSource;
   /** Closest candidate when nothing was auto-selected. */
   suggestion?: FillSuggestion;
+  /**
+   * Interactive fill: what the applicant decided on this question's card. For an edit, `was` is
+   * what Odos proposed ('' when it had nothing) and `value` is what the applicant entered.
+   */
+  cardDecision?: { action: 'approved' | 'skipped' } | { action: 'edited'; was: string; value: string };
   /** Stored answer that supplied the value, when any (used by Fill & remember). */
   answerId?: string;
 }

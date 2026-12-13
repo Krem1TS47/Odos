@@ -143,7 +143,9 @@ async function multiStep(context, worker) {
     assert.deepEqual([values.addressLine1, values.city, values.country, values.state, values.postalCode], ['', '', '', '', ''],
       'no line of the group is written before the card is answered');
     // Edit one line of the group in the card, then approve the whole card.
-    await clickInPanel(page, cdp, '.card-line:nth-of-type(5) input:not([data-remember])');
+    await clickInPanel(page, cdp, '[data-card="edit"]');
+    await waitPanel(cdp, s => s.mode === 'edit', 'the address editor');
+    await clickInPanel(page, cdp, '.card-line:nth-of-type(5) input');
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.type(editedPostal);
     await approve(page, cdp);

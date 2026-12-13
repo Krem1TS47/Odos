@@ -97,7 +97,8 @@ async function singleCards(context, worker) {
     let card = await waitCard(cdp, /^First Name/);
     assert.equal(card.kind, 'Question 1 · Required');
     assert.equal(card.value, contact.firstName);
-    assert.deepEqual(card.buttons, ['Approve', 'Skip']);
+    assert.equal(card.mode, 'read', 'the card shows the answer, not an editor');
+    assert.deepEqual(card.buttons, ['Approve', 'Edit', 'Skip']);
     assert.equal(card.focus, 'approve', 'a new card should put focus on Approve');
     assert.equal(await control(page, 'name').inputValue(), '', 'nothing is written before the card is answered');
     await clickInPanel(page, cdp, '[data-card="approve"]');
@@ -106,8 +107,12 @@ async function singleCards(context, worker) {
     assert.equal(card.kind, 'Question 2 · Required');
     assert.equal(await control(page, 'name').inputValue(), contact.firstName);
     assert.equal(await control(page, 'email').inputValue(), '');
-    // Edit: change the proposal in the card, then Enter in the box approves the edited value.
-    await clickInPanel(page, cdp, '.card-line input:not([data-remember])');
+    // Edit: opens a box holding the proposal, in focus; Enter in the box approves the edited value.
+    await clickInPanel(page, cdp, '[data-card="edit"]');
+    card = await waitPanel(cdp, s => s.mode === 'edit', 'the editor');
+    assert.equal(card.value, contact.email);
+    assert.equal(card.focus, 'input', 'Edit puts focus in the box');
+    assert.deepEqual(card.buttons, ['Use this answer', 'Skip', 'Cancel edit']);
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.type(editedEmail);
     await page.keyboard.press('Enter');
@@ -145,10 +150,28 @@ async function singleCards(context, worker) {
     await clickInPanel(page, cdp, '#btn-continue');
     state = await waitPanel(cdp, s => s.card !== null || /submit when ready/i.test(s.status), 'a ready summary');
     assert.equal(state.card, null, `no question should be asked again after Recheck, got "${state.card}"`);
+    // The review before Submit marks what the applicant decided for each answer.
+    assert.match(state.text, /Review before you submit/);
+    assert.match(state.text, /Edited by you/);
+    assert.match(state.text, /Approved/);
     await control(page, 'submit').click();
+    // After the submission is recorded, Odos asks once about everything the applicant changed or wrote.
+    await clickInPanel(page, cdp, '#btn-mark-submitted');
+    const asked = await waitPanel(cdp, s => /Remember (it|them) for next time\?/.test(s.text), 'the question about the applicant\'s edits');
+    assert.ok(asked.text.includes(editedEmail) && asked.text.includes(`Odos suggested: ${contact.email}`), asked.text);
+    assert.ok(asked.text.includes(workshop), asked.text);
+    // The applicant keeps one of them: the other two are unticked and are not saved.
+    for (const label of ['Email', 'Confirm equipment training']) {
+      const n = asked.text.split('Remember them for next time?')[1].split('\n').filter(line => ['Email', 'Confirm equipment training', 'Which workshop would you lead?'].includes(line)).indexOf(label) + 1;
+      await clickInPanel(page, cdp, `#save-offer label:nth-of-type(${n}) input`);
+    }
+    await clickInPanel(page, cdp, '#btn-save-answers');
+    // The training box the applicant ticked on the form is asked about with the two card edits.
+    assert.match(asked.text, /You changed or wrote 3 answers/);
+    await waitPanel(cdp, s => /Saved 1/.test(s.text), 'the chosen answer saved');
     assert.deepEqual(await saves(page), [{ name: contact.firstName, email: editedEmail, workshop, training: 'true', extra: skills.committed }]);
     assert.deepEqual(errors, []);
-    console.log(`PASS interactive greenhouse: approve, edit, Enter and an empty card decided every answer (${skipped.length} further cards skipped); the applicant submitted.`);
+    console.log(`PASS interactive greenhouse: approve, edit, Enter and an empty card decided every answer (${skipped.length} further cards skipped); the review marked each decision; the applicant submitted and was asked about every edit.`);
   } finally {
     await page.close();
   }

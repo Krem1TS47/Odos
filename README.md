@@ -100,8 +100,8 @@ Open **Review tools** in the review panel to see its `build <id>`. If it shows a
 1. Open the **application form itself** (the page with the inputs), not the job description.
 2. Open the Odos toolbar popup, check the role and employer, and select **Fill application**. The keyboard shortcut is **Alt+Shift+O**.
 3. Odos scans the active step and leaves existing answers alone. For every other question it shows a card in the on-page panel before it enters anything (see [Approving answers](#approving-answers)), then checks for questions revealed by those answers.
-4. When the step's cards are answered, the panel lists changed answers and unfamiliar questions first. Select **Go to question** to focus the employer’s field. On supported fields, expand **Answer in Odos** to fill or remember an answer. Expand **View verified answers** to inspect answers already checked.
-5. Review the form and use the employer’s **Submit** button. Odos updates your application to **Submitted** when it recognizes the employer’s confirmation, including after a same-site redirect. If the status stays at **Prefilled**, you can record the submission using **Already submitted? Record it** in the panel or update it in the dashboard.
+4. When the step's cards are answered, the panel shows the review: questions that still need you first, then every answer on the step marked **Approved**, **Edited by you** or **Skipped**. Select **Go to question** to focus the employer’s field. On supported fields, expand **Answer in Odos** to fill an answer. On the last step the review is headed **Review before you submit** and also lists the answers from earlier steps.
+5. Review the form and use the employer’s **Submit** button. Once the submission is recorded, Odos lists every answer you changed or wrote and asks which to remember (see [Teaching Odos new answers](#5-teaching-odos-new-answers)). Odos updates your application to **Submitted** when it recognizes the employer’s confirmation, including after a same-site redirect. If the status stays at **Prefilled**, you can record the submission using **Already submitted? Record it** in the panel or update it in the dashboard.
 
 When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. Select **View application** in the marker or popup to open the matching record, including a manually logged applied link. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
 
@@ -109,10 +109,10 @@ When a supported posting has a **Submitted** record, Odos shows a small dated ma
 
 By default Odos asks before each answer. Nothing is written to the form until you decide.
 
-- **A card per question.** The card shows the question, the answer Odos would enter and where it came from (your profile, a saved answer). **Approve** enters it, **Skip** leaves the field alone. Enter approves and Esc skips while the panel has focus.
-- **Change it first.** Edit the value in the card and approve; your version is entered. Tick **Remember this answer** to reuse it next time. A question with no saved answer opens with an empty box: type an answer and select **Fill**, or skip it.
-- **Lists.** A list question shows the form's own choices. For a custom dropdown Odos cannot edit from the panel, select **Choose on the page**, pick in the employer's control, and Odos carries on.
-- **Groups.** An address block, a job or a school is one card with a line per question. Leave a line empty to skip just that line.
+- **A card per question.** The card shows the question, the answer Odos would enter and where it came from (your profile, a saved answer), then three choices: **Approve**, **Edit** or **Skip**. Approve enters the answer and Skip leaves the field alone. Enter approves and Esc skips while the panel has focus.
+- **Edit matches the question.** Edit opens an editor of the same kind as the form's control: the form's own choices as buttons or tick boxes, a dropdown for a long list, a date picker, a large box for a long answer, or a line to type in. **Use this answer** enters your version; **Cancel edit** (or Esc) puts Odos's answer back. For a custom dropdown whose choices Odos cannot list, Edit asks you to pick in the employer's control, and Odos carries on once you have.
+- **No saved answer.** The card opens in the editor: answer and select **Fill**, or skip it.
+- **Groups.** An address block, a job or a school is one card with a line per question. Edit opens every line; leave a line empty to skip just that line.
 - **Rows.** Before Odos presses a form's **Add** button for work experience, education or websites, it asks. **Don't add** leaves the section as it is.
 - **Files.** Odos asks before attaching a saved résumé or cover letter.
 - **You stay in control of the page.** Typing on the form while a card waits is kept. Pressing the employer's **Submit** or **Next** while a card waits stops the questions and holds the press; the panel says why, and **Recheck answers** or **Continue** asks the rest. Closing the panel stops the run.
@@ -157,9 +157,8 @@ On a careers site outside the built-in list, **Try autofill** checks the tab for
 Odos learns from answers you give, in four ways:
 
 - **On the page:** answer a question Odos left blank (or fix one marked "to check"). The panel shows **Remember for next time?** with that question and your answer. Click ✓ to save, ✕ to ignore.
-- **On a card:** change or type an answer, tick **Remember this answer**, and approve. If the answer cannot be saved, the card says so; it is still entered on the form.
 - **In the panel:** expand **Answer in Odos**, choose where to reuse the answer, and select **Fill & remember**.
-- **On submit:** the saved submission receipt lets you select hand-entered answers to remember. If the panel was closed when the confirmation page appeared, those answers are saved as drafts with autofill off.
+- **After you submit:** cards never ask about remembering. Once the submission is recorded, Odos asks one question: it lists every answer you edited on a card, wrote on a card or typed on the form, with what Odos had suggested, and you tick the ones to remember. If saving fails, the list stays with **Retry save**. If the panel was closed when the confirmation page appeared, those answers are saved as drafts with autofill off.
 
 Saved answers appear in **Dashboard → Saved answers**, where you can edit their phrasings, change the answer, or turn autofill on or off.
 

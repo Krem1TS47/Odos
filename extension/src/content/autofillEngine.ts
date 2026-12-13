@@ -399,6 +399,7 @@ async function askApplicant(
 function markSkippedByApplicant(field: FormField, proposed: string | null): void {
   field.status = 'skipped';
   field.statusReason = 'applicant_skipped';
+  field.cardDecision = { action: 'skipped' };
   field.suggestion = proposed ? { text: proposed, score: 1, source: 'answer' } : undefined;
 }
 
@@ -474,6 +475,7 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
       emptyFields.push(field);
       return null;
     }
+    field.cardDecision = value === proposed ? { action: 'approved' } : { action: 'edited', was: proposed ?? '', value };
     return value;
   };
 

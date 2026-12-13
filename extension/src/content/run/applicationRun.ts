@@ -477,19 +477,23 @@ export class ApplicationRun {
     else if (decision.action === 'skip') counts.skipped++;
     else if (decision.values.some((value, i) => value !== (proposal.values[i] ?? ''))) counts.edited++;
     else counts.approved++;
-    if (decision.action === 'fill') await this.rememberCardAnswers(proposal, decision.values, decision.remember);
     return decision;
   }
 
-  private async rememberCardAnswers(proposal: Proposal, values: string[], remember: boolean[] = []): Promise<void> {
-    let saved = false;
-    for (const [i, field] of proposal.fields.entries()) {
-      if (!remember[i] || !values[i] || !field.label) continue;
-      if (await saveAnswer({ question: field.label, answer: values[i], answerId: field.answerId, scope: scopeForQuestion(field.label, this.answerContext) })) saved = true;
-      // E1: the answer is still entered on the form; only keeping it for next time failed.
-      else this.panel?.notify('Couldn’t save that answer for next time. It was still entered on the form.');
+  /**
+   * Every answer the applicant gave that Odos did not already have: edits made on a card, on any
+   * step, and answers typed straight into the form. Asked about once, after the application is submitted.
+   */
+  private applicantEdits(): ManualEdit[] {
+    const typed = collectManualEdits(this.allFields, this.allSnapshots());
+    const edits = new Map<FormField, ManualEdit>(typed.map(e => [e.field, e]));
+    for (const field of this.allFields) {
+      const decision = field.cardDecision;
+      if (decision?.action !== 'edited' || !field.label || field.label.length < 3) continue;
+      // What is on the form now wins over what the card entered, if the applicant changed it again.
+      edits.set(field, { field, value: edits.get(field)?.value || decision.value, ...(decision.was ? { was: decision.was } : {}) });
     }
-    if (saved) this.data.answers = (await getPageData()).answers;
+    return [...edits.values()];
   }
 
   /** Withdraws the waiting card because the applicant pressed the form's own Submit or Next. */
@@ -665,10 +669,26 @@ export class ApplicationRun {
         }
         return acceptCurrentAnswer(field);
       },
-      getManualEdits: () => collectManualEdits(this.allFields, this.allSnapshots()),
+      getManualEdits: () => this.applicantEdits(),
       onSaveAnswers: async (edits: ManualEdit[]) => {
-        for (const e of edits) await saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext) });
+        let failed = 0;
+        for (const e of edits) {
+          if (!await saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext) })) failed++;
+        }
+        // E1: the panel says the save failed and offers to try again.
+        if (failed) throw new Error(`${failed} answer(s) could not be saved`);
+        this.data.answers = (await getPageData()).answers;
       },
+      earlierAnswers: this.pages.slice(0, -1).flatMap(p => p.fill.fields.flatMap((f): { label: string; value: string; decision?: 'approved' | 'edited' | 'skipped'; step: string }[] => {
+        const step = p.title || `Page ${p.index}`;
+        const card = f.cardDecision;
+        if (f.type === 'file' || !f.label) return [];
+        if (f.status === 'verified' || f.status === 'unverified') {
+          // A question skipped on its card and then answered on the form is an answer, not a skip.
+          return [{ label: f.label, value: (card?.action === 'edited' && card.value) || f.matchedValue || 'Filled', decision: card?.action === 'skipped' ? undefined : card?.action, step }];
+        }
+        return card?.action === 'skipped' ? [{ label: f.label, value: 'Not answered', decision: 'skipped', step }] : [];
+      })),
       profileSet: this.profileSetLabel ? { label: this.profileSetLabel, onChange: () => void this.changeProfileSet() } : undefined,
       onClose: () => { this.cancel(true); this.panel = null; },
       getDiagnostics: () => this.Panel.reportFields(this.allFields, this.adapter.id) + this.cardSummary(),
@@ -872,7 +892,7 @@ export class ApplicationRun {
       if (auto) this.panel.showSubmittedNotice();
     } else if (auto) {
       // Panel closed but the application went through: keep hand-typed answers as drafts.
-      const edits = collectManualEdits(this.allFields, this.allSnapshots());
+      const edits = this.applicantEdits();
       for (const e of edits) void saveAnswer({ question: e.field.label, answer: e.value, answerId: e.field.answerId, scope: scopeForQuestion(e.field.label, this.answerContext), autoFill: false });
       if (edits.length > 0) console.log(`[Odos] Saved ${edits.length} hand-typed answer(s) as drafts.`);
     }

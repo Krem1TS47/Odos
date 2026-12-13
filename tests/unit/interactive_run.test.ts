@@ -68,14 +68,21 @@ const value = (id: string) => (document.getElementById(id) as HTMLInputElement |
 async function card(run: ApplicationRun) {
   await vi.waitFor(() => { if (!shadowOf(run)?.querySelector('[data-card]')) throw new Error('no card yet'); }, { timeout: 8000, interval: 20 });
   const shadow = shadowOf(run)!;
-  const control = shadow.querySelector<HTMLInputElement | HTMLSelectElement>('.card-line input:not([data-remember]), .card-line select');
+  const press = (action: 'approve' | 'skip' | 'edit') => shadow.querySelector<HTMLElement>(`[data-card="${action}"]`)!.click();
   return {
     shadow,
     label: shadow.getElementById('review-heading')!.textContent,
     kind: shadow.querySelector('.question-kind')!.textContent,
-    proposed: control?.value,
-    press: (action: 'approve' | 'skip') => shadow.querySelector<HTMLElement>(`[data-card="${action}"]`)!.click(),
-    type: (text: string) => { control!.value = text; control!.dispatchEvent(new Event('input', { bubbles: true })); }
+    proposed: shadow.querySelector('.card-value')?.textContent,
+    buttons: Array.from(shadow.querySelectorAll('.card-actions [data-card]'), (b) => b.textContent),
+    press,
+    /** Edit, then type: the card shows the answer until the applicant asks to change it. */
+    type: (text: string) => {
+      press('edit');
+      const control = shadow.querySelector<HTMLInputElement | HTMLSelectElement>('.card-line input, .card-line select')!;
+      control.value = text;
+      control.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   };
 }
 async function approveAll(run: ApplicationRun, count: number) {
@@ -108,6 +115,7 @@ describe('ApplicationRun with interactive fill', () => {
 
     const first = await card(run);
     expect([first.label, first.kind, first.proposed]).toEqual(['First Name', 'Question 1 · Required', 'Ada']);
+    expect(first.buttons).toEqual(['Approve', 'Edit', 'Skip']);
     expect(value('fn')).toBe('');
     first.press('approve');
     expect(await approveAll(run, 2)).toEqual(['Last Name', 'Email']);
@@ -124,6 +132,7 @@ describe('ApplicationRun with interactive fill', () => {
     const sponsorship = await card(run);
     expect(wizard.step).toBe(1);
     expect(sponsorship.kind).toContain('Question 1');
+    expect(sponsorship.proposed).toBe('No');
     sponsorship.press('approve');
     await resumed;
     expect(value('sp')).toBe('n');
@@ -133,6 +142,18 @@ describe('ApplicationRun with interactive fill', () => {
     await run.resume();
     expect(run.stopDecision?.reason).toBe('review_page');
     expect(wizard.submitted).toBe(false);
+    // Before Submit: one review of every answer from every step, each marked with what was decided.
+    const review = shadowOf(run)!;
+    expect(review.getElementById('review-heading')!.textContent).toBe('Review before you submit');
+    const earlier = review.getElementById('earlier-answers') as HTMLDetailsElement;
+    expect(earlier.open).toBe(true);
+    expect(earlier.querySelector('summary')!.textContent).toBe('4 answers from earlier steps');
+    expect(Array.from(earlier.querySelectorAll('.earlier-row'), (row) => [
+      row.querySelector('.field-title')!.firstChild!.textContent!.trim(), row.querySelector('.verified-value')!.textContent, row.querySelector('.answer-tag')!.textContent
+    ])).toEqual([
+      ['First Name', 'Ada', 'Approved'], ['Last Name', 'Lovelace', 'Approved'], ['Email', 'ada@example.com', 'Approved'],
+      ['Will you now or in the future require visa sponsorship?', 'No', 'Approved']
+    ]);
     expect(sent.filter((m) => m.type === 'LOG_PREFILLED_APPLICATION').length).toBe(1);
     run.cancel();
   }, 40000);
@@ -157,45 +178,76 @@ describe('ApplicationRun with interactive fill', () => {
     run.cancel();
   }, 40000);
 
-  it('edit, skip and remember: the typed answer is written and saved, and the counts reach diagnostics without values', async () => {
+  it('edit and skip: the typed answer is written, nothing is saved during the fill, and the review marks each decision', async () => {
     mountWizard();
     const sent = mockBackground();
     const run = new ApplicationRun(ReviewPanelController);
     const started = run.start();
 
-    const first = await card(run);
-    first.type('Augusta');
-    first.shadow.querySelector<HTMLInputElement>('[data-remember]')!.checked = true;
-    first.press('approve');
+    (await card(run)).type('Augusta');
+    (await card(run)).press('approve');
     (await card(run)).press('skip');
     (await card(run)).press('approve');
     await started;
 
     expect([value('fn'), value('ln'), value('em')]).toEqual(['Augusta', '', 'ada@example.com']);
-    expect(sent.filter((m) => m.type === 'SAVE_ANSWER').map((m) => [m.payload.question, m.payload.answer])).toEqual([['First Name', 'Augusta']]);
+    expect(sent.filter((m) => m.type === 'SAVE_ANSWER')).toEqual([]);
     expect(run.stopDecision?.reason).toBe('needs_input');
     const diagnostics = (run as any).cardSummary() as string;
     expect(diagnostics).toContain('page 1: approved 1, edited 1, skipped 1, dropped 0');
     expect(diagnostics).not.toMatch(/Augusta|ada@example/);
+    const review = shadowOf(run)!;
+    expect((review.getElementById('verified-answers') as HTMLDetailsElement).open).toBe(true);
+    expect(Array.from(review.querySelectorAll('.verified-row'), (row) => [row.querySelector('.verified-value')!.textContent, row.querySelector('.answer-tag')!.textContent]))
+      .toEqual([['Augusta', 'Edited by you'], ['ada@example.com', 'Approved']]);
+    expect(review.querySelector('.field-item-empty .field-meta')!.textContent).toBe('You skipped this question. Odos suggested: Lovelace');
     run.cancel();
   }, 40000);
 
-  it('E1: when the answer cannot be saved, the next card says so and the answer is still entered', async () => {
+  it('after the application is submitted, Odos asks once about every answer the applicant changed, and saves the chosen ones', async () => {
+    mountWizard();
+    const sent = mockBackground();
+    const run = new ApplicationRun(ReviewPanelController);
+    const started = run.start();
+    (await card(run)).type('Augusta');
+    (await card(run)).press('approve');
+    await approveAll(run, 2);
+    await started;
+    // Typed straight into the form after Odos filled it: asked about in the same list.
+    const email = document.getElementById('em') as HTMLInputElement;
+    email.value = 'augusta@example.com';
+
+    (run as any).panel.showSubmittedNotice();
+    const offer = shadowOf(run)!.getElementById('save-offer')!;
+    expect(offer.querySelector('strong')!.textContent).toBe('You changed or wrote 2 answers. Remember them for next time?');
+    const rows = Array.from(offer.querySelectorAll('label'), (l) => [l.querySelector('.offer-q')!.textContent, l.querySelector('.offer-a')!.textContent, l.querySelector('.offer-was')?.textContent]);
+    expect(rows).toContainEqual(['First Name', 'Augusta', 'Odos suggested: Ada']);
+    expect(rows).toContainEqual(['Email', 'augusta@example.com', undefined]);
+    // Untick one: only the other is saved.
+    Array.from(offer.querySelectorAll('label')).find((l) => l.textContent!.includes('Email'))!.querySelector('input')!.checked = false;
+    const save = offer.querySelector<HTMLButtonElement>('#btn-save-answers')!;
+    save.click();
+    await vi.waitFor(() => expect(save.textContent).toBe('Saved 1'));
+    expect(sent.filter((m) => m.type === 'SAVE_ANSWER').map((m) => [m.payload.question, m.payload.answer])).toEqual([['First Name', 'Augusta']]);
+    run.cancel();
+  }, 40000);
+
+  it('E1: when the answers cannot be saved, the question stays with Retry and the answer is still on the form', async () => {
     mountWizard();
     mockBackground({}, true);
     const run = new ApplicationRun(ReviewPanelController);
     const started = run.start();
-    const first = await card(run);
-    first.type('Augusta');
-    first.shadow.querySelector<HTMLInputElement>('[data-remember]')!.checked = true;
-    first.press('approve');
-    await vi.waitFor(() => expect(value('fn')).toBe('Augusta'), { timeout: 8000 });
-    const second = await card(run);
-    expect(second.label).toBe('Last Name');
-    expect(second.shadow.querySelector('.card-notice')!.textContent).toContain('Couldn’t save that answer');
-    second.press('approve');
+    (await card(run)).type('Augusta');
     (await card(run)).press('approve');
+    await approveAll(run, 2);
     await started;
+    expect(value('fn')).toBe('Augusta');
+
+    (run as any).panel.showSubmittedNotice();
+    const save = shadowOf(run)!.querySelector<HTMLButtonElement>('#btn-save-answers')!;
+    save.click();
+    await vi.waitFor(() => expect(save.textContent).toBe('Retry save'));
+    expect(save.disabled).toBe(false);
     run.cancel();
   }, 40000);
 

@@ -18,7 +18,7 @@ export interface Proposal {
 
 export type Decision =
   /** Enter these values. A value that differs from the proposal is the applicant's own. */
-  | { action: 'fill'; values: string[]; remember?: boolean[] }
+  | { action: 'fill'; values: string[] }
   /** Leave the field alone and move on. */
   | { action: 'skip' }
   /** The panel was closed or the page changed: write nothing more in this run. */

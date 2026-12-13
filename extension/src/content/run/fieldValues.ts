@@ -13,6 +13,8 @@ function workdayAttachmentNames(field: FormField): string[] {
 export interface ManualEdit {
   field: FormField;
   value: string;
+  /** What Odos proposed before the applicant changed it on a card. Absent for answers typed on the form. */
+  was?: string;
 }
 
 /**
