@@ -94,11 +94,10 @@ export const ResumeMetadataSchema = z.object({
 });
 
 /**
- * A named profile the applicant can apply with: its own address, phone, work authorization,
- * résumé and cover letter. Everything it leaves blank comes from the shared profile.
- * `data` is a partial profile laid over the shared one (see core/profileSets.ts). `contact`
- * values replace the shared ones when filled in; any other section present replaces the shared
- * section whole. `documents` names saved files by id; a blank one means the usual default.
+ * A country profile: the address, phone and work authorization the applicant uses for jobs in
+ * one country. Everything it leaves blank comes from the shared profile. `data` is a partial
+ * profile laid over the shared one (see core/profileSets.ts). Which résumé to attach is not
+ * part of a profile: it is chosen on the résumé card of each application.
  */
 export const ProfileSetSchema = z.object({
   id: z.string().default(() => crypto.randomUUID()),
@@ -110,10 +109,6 @@ export const ProfileSetSchema = z.object({
       address: AddressSchema.default({})
     }).default({}),
     workAuthorization: WorkAuthorizationSchema.default({})
-  }).default({}),
-  documents: z.object({
-    resume: z.string().optional(),
-    cover_letter: z.string().optional()
   }).default({})
 });
 

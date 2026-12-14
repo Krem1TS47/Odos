@@ -231,6 +231,50 @@ describe('Review panel: proposal card (interactive fill)', () => {
     expect(await decision).toEqual({ action: 'fill', values: ['Ada_Lovelace.pdf'] });
   });
 
+  it('the résumé card offers the other saved résumés: Choose another lists them, and the chosen one is returned by id', async () => {
+    const { panel, shadow, press, buttons, mode, key } = open();
+    const documents = [
+      { id: 'general', fileName: 'general.pdf', current: true }, { id: 'research', fileName: 'research <b>.pdf', current: false }
+    ];
+    const resume = () => ({ ...one(field('Résumé', { type: 'file' }), 'general.pdf', undefined, 'file'), documents });
+    const pick = (id: string) => { shadow.querySelector<HTMLInputElement>(`.card-choices input[value="${id}"]`)!.checked = true; };
+
+    let decision = panel.propose(resume());
+    expect(shadow.querySelector('.card-value')!.textContent).toBe('general.pdf');
+    expect(buttons()).toEqual(['Attach', 'Choose another', 'Skip']);
+    press('edit');
+    expect(mode()).toBe('edit');
+    expect(Array.from(shadow.querySelectorAll('.card-choices label'), l => [l.textContent!.trim(), l.querySelector('input')!.checked]))
+      .toEqual([['general.pdf', true], ['research <b>.pdf', false]]);
+    expect(shadow.querySelector('.card-choices b')).toBeNull();
+    expect(shadow.activeElement).toBe(shadow.querySelector('.card-choices input:checked'));
+    expect(buttons()).toEqual(['Attach', 'Skip']);
+    pick('research');
+    press('approve');
+    expect(await decision).toEqual({ action: 'fill', values: ['research <b>.pdf'], documentId: 'research' });
+
+    // Leaving the proposed file selected, or cancelling, attaches it as proposed.
+    decision = panel.propose(resume());
+    press('edit');
+    press('approve');
+    expect(await decision).toEqual({ action: 'fill', values: ['general.pdf'] });
+
+    decision = panel.propose(resume());
+    press('edit');
+    pick('research');
+    key(shadow.querySelector('.card-choices input')!, { key: 'Escape' });
+    expect(mode()).toBe('read');
+    expect(shadow.querySelector('.card-value')!.textContent).toBe('general.pdf');
+    press('approve');
+    expect(await decision).toEqual({ action: 'fill', values: ['general.pdf'] });
+
+    // One saved file: nothing else to choose.
+    decision = panel.propose({ ...resume(), documents: documents.slice(0, 1) });
+    expect(buttons()).toEqual(['Attach', 'Skip']);
+    press('skip');
+    await decision;
+  });
+
   it('stays on screen, with what was typed and where focus is, through status and review updates', async () => {
     const { panel, shadow, type, press } = open();
     const decision = panel.propose(one(field('City'), 'Toronto'));

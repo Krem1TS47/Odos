@@ -334,51 +334,6 @@ describe('Choosing which set of details an application uses', () => {
     run.cancel();
   }, 30000);
 
-  it('a profile with its own résumé: the choice names each résumé, and the chosen profile\'s file is the one attached', async () => {
-    document.body.innerHTML = `<form><label for="fn">First Name</label><input id="fn" name="first_name" />
-      <label for="cv">Resume</label><input id="cv" name="resume" type="file" /><button type="submit">Submit application</button></form>`;
-    const doc = (id: string, fileName: string, isDefault = false) => ({ id, role: 'resume', label: fileName, fileName, fileType: 'application/pdf', fileSize: 4, isDefault });
-    const withResumes = ProfileSchema.parse({
-      ...profile,
-      primarySetLabel: 'General',
-      resumes: [doc('general', 'general.pdf', true), doc('backend', 'backend.pdf')],
-      sets: [{ id: 'be', label: 'Backend roles', documents: { resume: 'backend' } }]
-    });
-    const sent: any[] = [];
-    (chrome.runtime.sendMessage as any).mockImplementation(async (msg: any) => {
-      sent.push(msg);
-      if (msg.type === 'GET_PAGE_DATA') return { success: true, data: { profile: withResumes, answers: [], settings: REVIEW_SETTINGS, defaultResume: withResumes.resumes[0] } };
-      if (msg.type === 'LOG_PREFILLED_APPLICATION') return { success: true, data: { job: { ...job, location: '' }, application, isDuplicate: false } };
-      if (msg.type === 'SET_APPLICATION_PROFILE_SET') return { success: true, data: { application: { ...application, profileSetId: msg.profileSetId } } };
-      if (msg.type === 'GET_RESUME_BINARY') return { success: true, data: { fileName: `${msg.resumeId}.pdf`, fileType: 'application/pdf', base64Data: btoa('%PDF') } };
-      return { success: true, data: {} };
-    });
-    const run = new ApplicationRun(ReviewPanelController);
-    const finished = run.start();
-    await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice]')).toBeTruthy());
-    const shadow = panelRoot(run)!;
-    expect([...shadow.querySelectorAll('[data-choice]')].map(b => [b.querySelector('.field-title')!.textContent!.trim(), b.querySelector('.verified-value')?.textContent]))
-      .toEqual([['General', 'general.pdf'], ['Backend roles', 'backend.pdf']]);
-    // No file is fetched or attached before the applicant has picked a profile.
-    expect(sent.some(m => m.type === 'GET_RESUME_BINARY')).toBe(false);
-
-    shadow.querySelector<HTMLElement>('[data-choice="be"]')!.click();
-    await finished;
-    expect(sent.filter(m => m.type === 'GET_RESUME_BINARY').map(m => m.resumeId)).toEqual(['backend']);
-    expect((document.getElementById('cv') as HTMLInputElement).files?.[0]?.name).toBe('backend.pdf');
-    // The profile changed only the résumé: the name still comes from the shared details.
-    expect((document.getElementById('fn') as HTMLInputElement).value).toBe(profile.contact.firstName);
-    expect(panelRoot(run)!.querySelector('.set-line')!.textContent).toContain('Profile: Backend roles');
-
-    // Change: the other profile's résumé replaces the one Odos attached.
-    panelRoot(run)!.querySelector<HTMLElement>('#btn-change-set')!.click();
-    await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice="primary"]')).toBeTruthy());
-    panelRoot(run)!.querySelector<HTMLElement>('[data-choice="primary"]')!.click();
-    await vi.waitFor(() => expect((document.getElementById('cv') as HTMLInputElement).files?.[0]?.name).toBe('general.pdf'));
-    await vi.waitFor(() => expect(panelRoot(run)!.querySelector('.set-line')!.textContent).toContain('Profile: General'));
-    run.cancel();
-  }, 30000);
-
   it('answers country-specific questions from the chosen set and does not ask again on a later run', async () => {
     mountWizard({ requireUnknown: true });
     const sent = mockBackground({

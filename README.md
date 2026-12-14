@@ -107,12 +107,21 @@ When a supported posting has a **Submitted** record, Odos shows a small dated ma
 
 ### Profiles
 
-You can keep more than one profile, for example a different résumé for a different kind of role, or a different address and work authorization for jobs in another country.
+Profiles are per country: keep one for each country you apply in, with its own address, phone and work authorization.
 
-- **Make one:** Application Hub → Profile → **Profiles** → **Add a profile**. Give it a name, then fill in only what differs: résumé, cover letter, phone, address, location, work authorization. Anything left blank comes from your main profile (the details at the top of the page). Upload files under **Application documents** first so they can be picked. Select **Save changes**.
-- **Choose one:** with more than one profile saved, Odos opens every new application with **Which profile should Odos use?** before it writes or attaches anything. Each choice shows its location, phone and résumé. A profile whose country matches the job is marked, never preselected. Closing the panel stops the run with nothing filled.
-- **It is remembered per application:** later steps, reloads and reruns of the same application do not ask again. The review shows **Profile: <name> · Change**; Change asks again, replaces the answers on the current step that came from the profile, and swaps a résumé Odos attached. Answers you typed and files you chose yourself are kept.
-- **Shared by every profile:** name, email, links, education, work experience, skills and saved answers.
+- **Make one:** Application Hub → Profile → **Country profiles** → **Add a country profile**. Name it after the country and fill in the address, phone, location and work authorization for jobs there. Anything left blank comes from your main profile (the details at the top of the page). Select **Save changes**.
+- **Choose one:** with more than one profile saved, Odos opens every new application with **Which profile should Odos use?** before it writes anything. Each choice shows its location and phone. A profile whose country matches the job is marked, never preselected. Closing the panel stops the run with nothing filled.
+- **It is remembered per application:** later steps, reloads and reruns of the same application do not ask again. The review shows **Profile: <name> · Change**; Change asks again and replaces the answers on the current step that came from the profile. Answers you typed are kept.
+- **Shared by every profile:** name, email, links, education, work experience, skills, documents and saved answers.
+
+### Choosing a résumé
+
+Which résumé to attach is chosen on each application, at the résumé question, not in a profile.
+
+- Upload your résumés under Application Hub → Profile → **Application documents** and mark one as the default.
+- When Odos reaches a résumé upload it shows a card with the default file: **Attach**, **Choose another** or **Skip**. Choose another lists every saved résumé; pick one and select **Attach**. The same works for a cover letter upload.
+- The choice is kept for that application, so a later step or a rerun attaches the same file. It does not change your default.
+- On Workday, and when Odos fills first and reviews after, pick the file under **Application documents** in the review; Workday uploads are still done by you on the form.
 
 ### Approving answers
 
@@ -123,7 +132,7 @@ By default Odos asks before each answer. Nothing is written to the form until yo
 - **No saved answer.** The card opens in the editor: answer and select **Fill**, or skip it.
 - **Groups.** An address block, a job or a school is one card with a line per question. Edit opens every line; leave a line empty to skip just that line.
 - **Rows.** Before Odos presses a form's **Add** button for work experience, education or websites, it asks. **Don't add** leaves the section as it is.
-- **Files.** Odos asks before attaching a saved résumé or cover letter.
+- **Files.** Odos asks before attaching a saved résumé or cover letter, and **Choose another** lists your other saved files (see [Choosing a résumé](#choosing-a-résumé)).
 - **You stay in control of the page.** Typing on the form while a card waits is kept. Pressing the employer's **Submit** or **Next** while a card waits stops the questions and holds the press; the panel says why, and **Recheck answers** or **Continue** asks the rest. Closing the panel stops the run.
 - **The next step is your call.** On step-by-step applications Odos stops when a step's questions are answered. Select **Continue** in the panel, or use the employer's own **Next** button; Odos then asks about the next step.
 

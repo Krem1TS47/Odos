@@ -64,8 +64,6 @@ export interface ReviewPanelOptions {
   onContinue?: () => void;
   /** The set of country-specific details this application is filled from. */
   profileSet?: { label: string; onChange?: () => void };
-  /** The chosen profile's own résumé and cover letter, used where the application has no choice of its own. */
-  documentDefaults?: Application['documentSelections'];
   /** The user dismissed the panel (also cancels a run in progress). */
   onClose?: () => void;
 }
@@ -317,7 +315,11 @@ export class ReviewPanelController {
     const { kind } = this.card!.proposal;
     const onPage = ReviewPanelController.onPageOnly(field);
     let control: string;
-    if (kind === 'file') control = `<p class="card-value">${escapeHtml(value || 'No file chosen')}</p>`;
+    const files = this.card!.proposal.documents || [];
+    // Choosing another saved file: one radio button per file, the proposed one selected.
+    if (kind === 'file' && editing) control = `<div class="card-choices" data-choices role="radiogroup" aria-label="Saved files">${files.map(doc =>
+      `<label><input type="radio" name="card-line-${i}" value="${escapeHtml(doc.id)}" ${doc.current ? 'checked' : ''}> <span>${escapeHtml(doc.fileName)}</span></label>`).join('')}</div>`;
+    else if (kind === 'file') control = `<p class="card-value">${escapeHtml(value || 'No file chosen')}</p>`;
     else if (editing && !onPage) control = this.cardEditor(field, value || '', i);
     else control = value ? `<p class="card-value">${escapeHtml(value)}</p>` : '<p class="card-value card-empty">No answer yet</p>';
     const from = kind === 'file' ? 'From your saved documents' :
@@ -344,7 +346,9 @@ export class ReviewPanelController {
     const required = fields.some(f => f.required);
     const picking = card.picking !== undefined;
     const answer = kind === 'answer' && !card.rows;
-    const editing = answer && !custom && !picking && (card.editing ?? !hasValue);
+    // A file card can swap the proposed file for another saved one of the same kind.
+    const otherFiles = kind === 'file' && (card.proposal.documents?.length ?? 0) > 1;
+    const editing = otherFiles ? card.editing === true : answer && !custom && !picking && (card.editing ?? !hasValue);
     const primary = card.rows ? 'Add' : kind === 'file' ? 'Attach' : custom && !hasValue ? '' : !hasValue ? 'Fill' : editing ? 'Use this answer' : 'Approve';
     const bubble = card.rows || bubbleText(card.proposal);
     this.shadow!.innerHTML = `
@@ -371,10 +375,11 @@ export class ReviewPanelController {
             <div class="fill-actions card-actions">
               ${primary && !picking ? `<button type="button" data-card="approve">${primary}</button>` : ''}
               ${answer && hasValue && !editing && !picking ? '<button type="button" class="secondary" data-card="edit">Edit</button>' : ''}
+              ${otherFiles && !editing ? '<button type="button" class="secondary" data-card="edit">Choose another</button>' : ''}
               ${custom && !hasValue && !picking ? '<button type="button" data-card="pick">Choose on the page</button>' : ''}
               <button type="button" class="secondary" data-card="skip">${card.rows ? 'Don’t add' : 'Skip'}</button>
             </div>
-            ${editing && hasValue ? '<button type="button" class="text-btn" data-card="back">Cancel edit</button>' : ''}
+            ${editing && hasValue ? `<button type="button" class="text-btn" data-card="back">${kind === 'file' ? 'Cancel' : 'Cancel edit'}</button>` : ''}
           </div>
         </div>
       </aside>`;
@@ -397,6 +402,11 @@ export class ReviewPanelController {
       return now === null || now === initial[i] ? values[i] ?? '' : now;
     };
     const approve = () => {
+      if (kind === 'file') {
+        const chosen = card.proposal.documents?.find(doc => doc.id === read(lines[0]));
+        // The file already proposed needs no change; another one is named by its id.
+        return this.resolveCard(chosen && !chosen.current ? { action: 'fill', values: [chosen.fileName], documentId: chosen.id } : { action: 'fill', values: [values[0] ?? ''] });
+      }
       const filled = fields.map((_, i) => valueOf(i));
       // Approving an answer with nothing in it is leaving the question alone.
       if (answer && filled.every(value => !value)) return this.resolveCard({ action: 'skip' });
@@ -958,14 +968,14 @@ export class ReviewPanelController {
   }
 
   private renderDocumentChoices(): string {
-    const { documents, onChooseDocument, application, documentDefaults, filledFields, emptyFields } = this.options;
+    const { documents, onChooseDocument, application, filledFields, emptyFields } = this.options;
     if (!documents?.length || !onChooseDocument) return '';
     const files = [...filledFields, ...emptyFields].filter(f => f.type === 'file');
     return files.map((f, i) => {
       const role = roleForUpload(f);
       const matching = documents.filter(d => (d.role || 'resume') === role);
       if (!matching.length) return '';
-      const chosen = documentForRole({ resumes: documents }, { ...documentDefaults, ...application?.documentSelections }, role)?.id;
+      const chosen = documentForRole({ resumes: documents }, application?.documentSelections, role)?.id;
       return `<label class="document-choice">${escapeHtml(f.label || documentRoleLabel(role))}
         <select data-document="${i}" aria-label="Document for ${escapeHtml(f.label)}">
           <option value="">Choose a file on the form</option>

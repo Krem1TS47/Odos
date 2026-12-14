@@ -278,8 +278,8 @@ async function reloadMidStep(context, worker) {
   }
 }
 
-/** Two profiles, the second with its own résumé and city: Odos asks which to use before anything else. */
-async function chooseProfile(context, worker) {
+/** A second country profile and two saved résumés: Odos asks which profile first, and the résumé card offers both files. */
+async function profileAndResume(context, worker) {
   const hub = await context.newPage();
   try {
     await hub.goto(new URL('dashboard.html', worker.url()).href + '#profile');
@@ -288,19 +288,19 @@ async function chooseProfile(context, worker) {
       await hub.getByLabel('Upload PDF').setInputFiles({ name, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 ' + name) });
       await hub.getByText(name.replace('.pdf', ''), { exact: true }).first().waitFor();
     }
-    await hub.getByText('Profiles', { exact: true }).click();
-    await hub.getByLabel('Name for your main profile').fill('General');
-    await hub.getByRole('button', { name: 'Add a profile' }).click();
-    const added = hub.getByRole('group', { name: 'Profile 2' });
-    await added.getByLabel('Name', { exact: true }).fill('Research roles');
-    await hub.getByRole('group', { name: 'Research roles' }).getByLabel('Résumé').selectOption({ label: 'research.pdf' });
-    await hub.getByRole('group', { name: 'Research roles' }).getByLabel('City').fill('Toronto');
+    await hub.getByText('Country profiles', { exact: true }).click();
+    await hub.getByLabel('Country of your main profile').fill('United States');
+    await hub.getByRole('button', { name: 'Add a country profile' }).click();
+    await hub.getByRole('group', { name: 'Profile 2' }).getByLabel('Country or name').fill('Canada');
+    const canada = hub.getByRole('group', { name: 'Canada' });
+    await canada.getByLabel('City').fill('Toronto');
+    await canada.getByLabel('Country', { exact: true }).fill('Canada');
     await hub.getByRole('button', { name: 'Save changes' }).click();
     await hub.getByText('Profile saved successfully').waitFor();
-    // The profile and its résumé survive a reload of the Hub.
+    // The profile survives a reload of the Hub.
     await hub.reload();
-    await hub.getByText('Profiles (2)', { exact: true }).click();
-    assert.equal(await hub.getByRole('group', { name: 'Research roles' }).getByLabel('Résumé').evaluate(el => el.selectedOptions[0].textContent), 'research.pdf');
+    await hub.getByText('Country profiles (2)', { exact: true }).click();
+    assert.equal(await hub.getByRole('group', { name: 'Canada' }).getByLabel('City').inputValue(), 'Toronto');
   } finally {
     await hub.close();
   }
@@ -311,21 +311,27 @@ async function chooseProfile(context, worker) {
       .insertAdjacentHTML('afterbegin', '<div><label for="cv">Resume</label><input type="file" id="cv" data-test="cv"></div>'));
     await startFill(worker, url);
     const question = await waitPanel(cdp, s => /Which profile should Odos use\?/.test(s.text), 'the profile question');
-    assert.match(question.text, /General\n.*general\.pdf/);
-    assert.match(question.text, /Research roles\n.*Toronto.*research\.pdf/);
+    assert.match(question.text, /United States/);
+    assert.match(question.text, /Canada\n.*Toronto/);
     await pause(500);
     assert.equal(await control(page, 'name').inputValue(), '', 'nothing is written before a profile is chosen');
-    assert.equal(await control(page, 'cv').evaluate(el => el.files.length), 0);
-
     await clickInPanel(page, cdp, '.choice-list li:nth-of-type(2) button');
-    const card = await waitCard(cdp, /^Attach: Resume/);
-    assert.equal(card.value, 'research.pdf', 'the chosen profile’s résumé is the one offered');
+
+    // The résumé step: the default file is offered, and the other saved one can be chosen instead.
+    let card = await waitCard(cdp, /^Attach: Resume/);
+    assert.equal(card.value, 'general.pdf');
+    assert.deepEqual(card.buttons, ['Attach', 'Choose another', 'Skip']);
+    assert.equal(await control(page, 'cv').evaluate(el => el.files.length), 0);
+    await clickInPanel(page, cdp, '[data-card="edit"]');
+    card = await waitPanel(cdp, s => s.mode === 'edit', 'the list of saved résumés');
+    assert.match(card.text, /general\.pdf[\s\S]*research\.pdf/);
+    await clickInPanel(page, cdp, '.card-choices label:nth-of-type(2) input');
     await clickInPanel(page, cdp, '[data-card="approve"]');
     await waitCard(cdp, /^First Name/);
     assert.equal(await control(page, 'cv').evaluate(el => el.files[0]?.name), 'research.pdf');
     await clickInPanel(page, cdp, '#btn-close-panel');
     assert.deepEqual(errors, []);
-    console.log('PASS profiles: a second profile with its own résumé was made in the Hub; Odos asked which to use before filling and attached that profile’s résumé.');
+    console.log('PASS profiles and résumé: a country profile was made in the Hub and chosen before filling; the résumé card offered both saved résumés and attached the one chosen.');
   } finally {
     await page.close();
   }
@@ -353,7 +359,7 @@ try {
   await singleCards(browser, worker);
   await hostilePageAndSubmit(browser, worker);
   await reloadMidStep(browser, worker);
-  await chooseProfile(browser, worker);
+  await profileAndResume(browser, worker);
 } finally {
   await browser?.close();
   await rm(temp, { recursive: true, force: true });

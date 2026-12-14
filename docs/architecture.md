@@ -24,7 +24,9 @@ Asking before each answer is the default (`settings.fillMode: 'interactive'`; `'
 - **Diagnostics.** Counts of approved, edited, skipped and dropped cards are recorded per page; no values.
 
 ## Profiles
-`profile.sets` holds the applicant's other named profiles (`core/models/profile.ts`, `ProfileSetSchema`); the profile's own fields are the main one. A set carries a partial `data` overlay (phone, location, address, work authorization) and `documents` (a résumé and a cover letter by id). `core/profileSets.ts`: `applyProfileSet` lays the overlay over the shared profile, keeping whatever the set leaves blank; `profileSetDocuments` returns the set's files that still exist. `ApplicationRun.chooseProfileSet` asks in the panel before the first fill when there is more than one, stores the answer on the application (`profileSetId`), and only then loads documents. Document precedence: the application's own selection, then the chosen profile's, then the default résumé. Design history: `docs/design/multi-profile-autofill-plan.md`.
+`profile.sets` holds the applicant's other country profiles (`core/models/profile.ts`, `ProfileSetSchema`); the profile's own fields are the main one. A set carries a partial `data` overlay: phone, location, address, work authorization. `core/profileSets.ts`: `applyProfileSet` lays the overlay over the shared profile, keeping whatever the set leaves blank. `ApplicationRun.chooseProfileSet` asks in the panel before the first fill when there is more than one and stores the answer on the application (`profileSetId`). Design history: `docs/design/multi-profile-autofill-plan.md`.
+
+**Résumé choice** is separate and per application. A file card's `Proposal.documents` lists the saved files of that role; the panel's "Choose another" returns `documentId` on the decision; `ApplicationRun.confirmCard` stores it with `setApplicationDocument` (`application.documentSelections`) and loads the file before the engine attaches. The engine and `pageFill` re-read selections through `currentDocumentSelections`, since they can change in the middle of a fill.
 
 ## Component Layout
 - `extension/src/core/`:
