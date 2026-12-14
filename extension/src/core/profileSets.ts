@@ -1,4 +1,6 @@
 import type { Profile } from './models/profile';
+import type { Application } from './models';
+import { documentForRole } from './applicationDocuments';
 import { countryCode, locationCountry } from './workEligibility';
 import { regionCountry } from './dropdownResolver';
 
@@ -8,27 +10,49 @@ export const PRIMARY_SET_ID = 'primary';
 export interface ProfileSetChoice {
   id: string;
   label: string;
-  /** One line that tells the sets apart: the address they would fill. */
+  /** One line that tells the profiles apart: the address, phone and résumé they would use. */
   detail: string;
   country?: string;
 }
 
-function describe(id: string, label: string, contact: Pick<Profile['contact'], 'address' | 'location' | 'phone'>): ProfileSetChoice {
+function describe(id: string, label: string, contact: Pick<Profile['contact'], 'address' | 'location' | 'phone'>, resume?: string): ProfileSetChoice {
   const { city, state, country } = contact.address;
   const place = [city, state, country].filter(Boolean).join(', ') || contact.location;
   return {
     id,
-    label: label || country || place || (id === PRIMARY_SET_ID ? 'Primary details' : 'Unnamed set'),
-    detail: [place, contact.phone].filter(Boolean).join(' · '),
+    label: label || country || place || (id === PRIMARY_SET_ID ? 'Main profile' : 'Unnamed profile'),
+    detail: [place, contact.phone, resume].filter(Boolean).join(' · '),
     country: countryCode(country) ?? locationCountry(place)
   };
 }
 
-/** Every set the applicant can fill from, the profile's own details first. */
+/**
+ * The saved files a profile applies with, as document selections. Only files that still exist
+ * and have the right role count, so a deleted résumé falls back to the default one.
+ */
+export function profileSetDocuments(profile: Pick<Profile, 'sets' | 'resumes'>, setId: string | undefined): NonNullable<Application['documentSelections']> {
+  const chosen = profile.sets.find(set => set.id === setId)?.documents;
+  const out: NonNullable<Application['documentSelections']> = {};
+  for (const role of ['resume', 'cover_letter'] as const) {
+    const id = chosen?.[role];
+    if (id && profile.resumes.some(doc => doc.id === id && (doc.role ?? 'resume') === role)) out[role] = id;
+  }
+  return out;
+}
+
+/** Every profile the applicant can fill from, the main one first. */
 export function profileSetChoices(profile: Profile): ProfileSetChoice[] {
+  // The résumé is named only when there is more than one to tell apart.
+  const several = profile.resumes.filter(doc => (doc.role ?? 'resume') === 'resume').length > 1;
+  const resume = (setId: string) => several ? documentForRole(profile, profileSetDocuments(profile, setId), 'resume')?.fileName : undefined;
   return [
-    describe(PRIMARY_SET_ID, profile.primarySetLabel, profile.contact),
-    ...profile.sets.map(set => describe(set.id, set.label, { ...set.data.contact, phone: set.data.contact.phone || profile.contact.phone }))
+    describe(PRIMARY_SET_ID, profile.primarySetLabel, profile.contact, resume(PRIMARY_SET_ID)),
+    ...profile.sets.map(set => {
+      // A profile that only swaps the résumé is described by the shared address.
+      const own = Object.values(set.data.contact.address).some(Boolean) || set.data.contact.location;
+      const contact = own ? set.data.contact : { address: profile.contact.address, location: profile.contact.location };
+      return describe(set.id, set.label, { ...contact, phone: set.data.contact.phone || profile.contact.phone }, resume(set.id));
+    })
   ];
 }
 
@@ -58,9 +82,10 @@ export function suggestedSetId(choices: ProfileSetChoice[], location: string | u
 export function applyProfileSet(profile: Profile, setId: string | undefined): Profile {
   const set = profile.sets.find(candidate => candidate.id === setId);
   if (!set) return profile;
-  const { contact, ...sections } = set.data;
-  // Generic on purpose: a contact field or a section added to the set schema is applied here
-  // without further code.
+  const { contact, workAuthorization } = set.data;
+  // Work authorization left untouched in a profile (one that only swaps the résumé, say) is the shared one.
+  const sections = workAuthorization.authorizedCountries.length || workAuthorization.requiresSponsorship !== null ? { workAuthorization } : {};
+  // Generic on purpose: a contact field added to the set schema is applied here without further code.
   const filled: Partial<Profile['contact']> = Object.fromEntries(Object.entries(contact)
     .filter(([, value]) => typeof value === 'string' ? value : Object.values(value).some(Boolean)));
   const { city, state, country } = contact.address;

@@ -94,11 +94,11 @@ export const ResumeMetadataSchema = z.object({
 });
 
 /**
- * A named set of details that differ by where the job is: address, phone, work authorization.
+ * A named profile the applicant can apply with: its own address, phone, work authorization,
+ * résumé and cover letter. Everything it leaves blank comes from the shared profile.
  * `data` is a partial profile laid over the shared one (see core/profileSets.ts). `contact`
  * values replace the shared ones when filled in; any other section present replaces the shared
- * section whole. Letting a set carry its own education, experience or documents later means
- * adding those optional fields here and nothing else.
+ * section whole. `documents` names saved files by id; a blank one means the usual default.
  */
 export const ProfileSetSchema = z.object({
   id: z.string().default(() => crypto.randomUUID()),
@@ -110,6 +110,10 @@ export const ProfileSetSchema = z.object({
       address: AddressSchema.default({})
     }).default({}),
     workAuthorization: WorkAuthorizationSchema.default({})
+  }).default({}),
+  documents: z.object({
+    resume: z.string().optional(),
+    cover_letter: z.string().optional()
   }).default({})
 });
 

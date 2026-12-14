@@ -64,6 +64,8 @@ export interface ReviewPanelOptions {
   onContinue?: () => void;
   /** The set of country-specific details this application is filled from. */
   profileSet?: { label: string; onChange?: () => void };
+  /** The chosen profile's own résumé and cover letter, used where the application has no choice of its own. */
+  documentDefaults?: Application['documentSelections'];
   /** The user dismissed the panel (also cancels a run in progress). */
   onClose?: () => void;
 }
@@ -164,7 +166,7 @@ export class ReviewPanelController {
     if (choices.length < 2) return null;
     const suggested = suggestedSetId(choices, job.location);
     return {
-      title: 'Which details should Odos use?',
+      title: 'Which profile should Odos use?',
       message: [job.title, job.location].filter(Boolean).join(' · '),
       choices: choices.map(choice => ({ ...choice, suggested: choice.id === suggested }))
     };
@@ -634,7 +636,7 @@ export class ReviewPanelController {
             ${this.notice ? `<p class="card-notice" role="status">${escapeHtml(this.notice)}</p>` : ''}
             ${total ? `<progress value="${verified.length}" max="${total}" aria-label="${count}"></progress>
               <p class="review-count">${count}</p>` : ''}
-            ${profileSet ? `<p class="review-count set-line">Filling from: <strong>${escapeHtml(profileSet.label)}</strong>
+            ${profileSet ? `<p class="review-count set-line">Profile: <strong>${escapeHtml(profileSet.label)}</strong>
               ${profileSet.onChange ? '<button type="button" id="btn-change-set" class="text-btn">Change</button>' : ''}</p>` : ''}
             ${captcha?.present ? `<p class="captcha-alert" role="status">Complete the ${escapeHtml(captcha.type || '')} CAPTCHA on the form before submitting.</p>` : ''}
             <ul class="field-list review-list">${mismatchRows}${unanswered.map(({f, i}) => this.renderReviewRow(f, i, 'empty')).join('')}</ul>
@@ -956,14 +958,14 @@ export class ReviewPanelController {
   }
 
   private renderDocumentChoices(): string {
-    const { documents, onChooseDocument, application, filledFields, emptyFields } = this.options;
+    const { documents, onChooseDocument, application, documentDefaults, filledFields, emptyFields } = this.options;
     if (!documents?.length || !onChooseDocument) return '';
     const files = [...filledFields, ...emptyFields].filter(f => f.type === 'file');
     return files.map((f, i) => {
       const role = roleForUpload(f);
       const matching = documents.filter(d => (d.role || 'resume') === role);
       if (!matching.length) return '';
-      const chosen = documentForRole({ resumes: documents }, application?.documentSelections, role)?.id;
+      const chosen = documentForRole({ resumes: documents }, { ...documentDefaults, ...application?.documentSelections }, role)?.id;
       return `<label class="document-choice">${escapeHtml(f.label || documentRoleLabel(role))}
         <select data-document="${i}" aria-label="Document for ${escapeHtml(f.label)}">
           <option value="">Choose a file on the form</option>

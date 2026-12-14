@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_PROFILE, ProfileSchema } from '../../extension/src/core/models';
-import { applyProfileSet, jobCountry, PRIMARY_SET_ID, profileSetChoices, suggestedSetId } from '../../extension/src/core/profileSets';
+import { applyProfileSet, jobCountry, PRIMARY_SET_ID, profileSetChoices, profileSetDocuments, suggestedSetId } from '../../extension/src/core/profileSets';
 import { resolveCanonicalValue } from '../../extension/src/core/fieldSchema';
 import { OdosDatabase } from '../../extension/src/core/storage/db';
 import { StorageRepository } from '../../extension/src/core/storage/repository';
@@ -50,6 +50,40 @@ describe('country-specific sets of details', () => {
       { id: 'de', label: 'Germany', detail: 'Berlin, Germany · +1 512 555 0100', country: 'DE' }
     ]);
     expect(profileSetChoices(ProfileSchema.parse(DEFAULT_PROFILE))).toHaveLength(1);
+  });
+
+  it('a profile that fills in no work authorization keeps the shared one', () => {
+    expect(applyProfileSet(profile, 'de').workAuthorization).toEqual({ authorizedCountries: ['United States'], requiresSponsorship: false });
+    const onlySponsorship = { ...profile, sets: [{ ...profile.sets[1], data: { ...profile.sets[1].data, workAuthorization: { authorizedCountries: [], requiresSponsorship: true } } }] };
+    expect(applyProfileSet(onlySponsorship, 'de').workAuthorization).toEqual({ authorizedCountries: [], requiresSponsorship: true });
+  });
+
+  it('a profile carries its own résumé and cover letter; a deleted or wrong-kind file falls back to the default', () => {
+    const doc = (id: string, role: 'resume' | 'cover_letter', isDefault = false) => ({ id, role, label: id, fileName: `${id}.pdf`, fileType: 'application/pdf', fileSize: 1, isDefault, uploadedAt: '' });
+    const withFiles = ProfileSchema.parse({
+      ...profile,
+      resumes: [doc('general', 'resume', true), doc('backend', 'resume'), doc('letter', 'cover_letter')],
+      sets: [
+        { id: 'be', label: 'Backend', documents: { resume: 'backend', cover_letter: 'letter' } },
+        { id: 'gone', label: 'Old', documents: { resume: 'deleted-file', cover_letter: 'backend' } },
+        profile.sets[0]
+      ]
+    });
+    expect(profileSetDocuments(withFiles, 'be')).toEqual({ resume: 'backend', cover_letter: 'letter' });
+    expect(profileSetDocuments(withFiles, 'gone')).toEqual({});
+    expect(profileSetDocuments(withFiles, 'ca')).toEqual({});
+    expect(profileSetDocuments(withFiles, PRIMARY_SET_ID)).toEqual({});
+    expect(profileSetDocuments(withFiles, undefined)).toEqual({});
+    // With more than one résumé saved, each choice names the one it would attach. A profile
+    // that only swaps the résumé is described by the shared address.
+    expect(profileSetChoices(withFiles).map(choice => [choice.label, choice.detail])).toEqual([
+      ['United States', 'Austin, TX, United States · +1 512 555 0100 · general.pdf'],
+      ['Backend', 'Austin, TX, United States · +1 512 555 0100 · backend.pdf'],
+      ['Old', 'Austin, TX, United States · +1 512 555 0100 · general.pdf'],
+      ['Canada', 'Toronto, ON, Canada · +1 416 555 0199 · general.pdf']
+    ]);
+    // A profile stored before documents existed reads as having none.
+    expect(ProfileSchema.parse({ ...profile, sets: [{ id: 'x', label: 'X', data: {} }] }).sets[0].documents).toEqual({});
   });
 
   it.each([

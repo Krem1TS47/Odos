@@ -105,6 +105,15 @@ Open **Review tools** in the review panel to see its `build <id>`. If it shows a
 
 When a supported posting has a **Submitted** record, Odos shows a small dated marker and blocks Apply, Prefill and submission for that posting. Select **View application** in the marker or popup to open the matching record, including a manually logged applied link. The record stays in your local browser profile. After 90 days, it moves to **Dashboard → Applications → Archive** and you can apply again. You can correct a mistaken submission status in the dashboard.
 
+### Profiles
+
+You can keep more than one profile, for example a different résumé for a different kind of role, or a different address and work authorization for jobs in another country.
+
+- **Make one:** Application Hub → Profile → **Profiles** → **Add a profile**. Give it a name, then fill in only what differs: résumé, cover letter, phone, address, location, work authorization. Anything left blank comes from your main profile (the details at the top of the page). Upload files under **Application documents** first so they can be picked. Select **Save changes**.
+- **Choose one:** with more than one profile saved, Odos opens every new application with **Which profile should Odos use?** before it writes or attaches anything. Each choice shows its location, phone and résumé. A profile whose country matches the job is marked, never preselected. Closing the panel stops the run with nothing filled.
+- **It is remembered per application:** later steps, reloads and reruns of the same application do not ask again. The review shows **Profile: <name> · Change**; Change asks again, replaces the answers on the current step that came from the profile, and swaps a résumé Odos attached. Answers you typed and files you chose yourself are kept.
+- **Shared by every profile:** name, email, links, education, work experience, skills and saved answers.
+
 ### Approving answers
 
 By default Odos asks before each answer. Nothing is written to the form until you decide.

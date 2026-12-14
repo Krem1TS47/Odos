@@ -351,7 +351,7 @@ describe('one review panel for the whole run', () => {
     const onChange = vi.fn();
     panel.update({ job: {}, filledFields: [], emptyFields: [], onConfirmSubmitted: vi.fn(), profileSet: { label: 'Canada', onChange } });
     const next = (panel as any).shadow as ShadowRoot;
-    expect(next.querySelector('.set-line')!.textContent).toContain('Filling from: Canada');
+    expect(next.querySelector('.set-line')!.textContent).toContain('Profile: Canada');
     next.getElementById('btn-change-set')!.click();
     expect(onChange).toHaveBeenCalledOnce();
   });

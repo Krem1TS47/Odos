@@ -23,6 +23,9 @@ Asking before each answer is the default (`settings.fillMode: 'interactive'`; `'
 - **Panel.** `ReviewPanelController.propose` / `proposeRows` render the card in the closed shadow root. Only trusted events decide a card, a card resolves once, and a second card while one waits is an error. The header character (four CSS-only states) and its bubble repeat the card's question and are hidden from assistive technology.
 - **Diagnostics.** Counts of approved, edited, skipped and dropped cards are recorded per page; no values.
 
+## Profiles
+`profile.sets` holds the applicant's other named profiles (`core/models/profile.ts`, `ProfileSetSchema`); the profile's own fields are the main one. A set carries a partial `data` overlay (phone, location, address, work authorization) and `documents` (a résumé and a cover letter by id). `core/profileSets.ts`: `applyProfileSet` lays the overlay over the shared profile, keeping whatever the set leaves blank; `profileSetDocuments` returns the set's files that still exist. `ApplicationRun.chooseProfileSet` asks in the panel before the first fill when there is more than one, stores the answer on the application (`profileSetId`), and only then loads documents. Document precedence: the application's own selection, then the chosen profile's, then the default résumé. Design history: `docs/design/multi-profile-autofill-plan.md`.
+
 ## Component Layout
 - `extension/src/core/`:
   - `models/`: Zod schemas and TypeScript types for `Profile`, `StoredAnswer`, `Job`, `Application`.

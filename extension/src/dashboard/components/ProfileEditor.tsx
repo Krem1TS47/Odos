@@ -366,7 +366,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onUpdate }) => {
         </CardContent>
       </details>
 
-      <ProfileSetsEditor profile={formData} onChange={setFormData} />
+      <ProfileSetsEditor profile={formData} documents={profile.resumes} onChange={setFormData} />
 
       {/* Resumes */}
       <details className="profile-section">

@@ -29,7 +29,7 @@ import type { Decision as CardDecision, Proposal, RowPlan } from '../proposal';
 import { detectPageCaptcha } from '../captcha';
 import { FillOutcome, restoreField } from '../../core/filler';
 import { resolveCanonicalValue, resolveDictionaryHint } from '../../core/fieldSchema';
-import { applyProfileSet } from '../../core/profileSets';
+import { applyProfileSet, profileSetDocuments } from '../../core/profileSets';
 import { isElementVisible, waitForSettle } from '../../core/dom';
 import { documentForRole, roleForUpload } from '../../core/applicationDocuments';
 import { scopeForKind, scopeForQuestion, type AnswerContext } from '../../core/answerPolicy';
@@ -141,6 +141,7 @@ export class ApplicationRun {
   /** The saved profile with the chosen set of country-specific details applied. */
   private profile!: Profile;
   private profileSetLabel?: string;
+  private profileSetId?: string;
   private job!: Partial<Job>;
   private application!: Application;
   private isDuplicate = false;
@@ -234,11 +235,9 @@ export class ApplicationRun {
         () => this.captureSubmissionAttempt()
       );
     }
-    if (this.adapter.id !== 'workday') {
-      const roles: DocumentRole[] = ['resume', 'cover_letter', 'other'];
-      await Promise.all(roles.map(role => this.loadDocument(role)));
-    }
+    // The profile comes first: it decides which résumé and cover letter are loaded.
     if (this.cancelled || !await this.chooseProfileSet()) return this.stoppedMessage();
+    await this.loadDocuments();
     if (!this.stopSinglePageReview) this.watchFinalAction(url);
     if (this.adapter.id === 'workday') {
       const holdNext = (event: Event) => {
@@ -279,6 +278,7 @@ export class ApplicationRun {
       }
     }
     this.profile = applyProfileSet(this.data.profile, id);
+    this.profileSetId = id;
     this.profileSetLabel = choices.find(choice => choice.id === id)?.label;
     return true;
   }
@@ -290,7 +290,20 @@ export class ApplicationRun {
     this.running = true;
     try {
       this.showWorking('Updating your details…');
+      await this.loadDocuments();
       for (const f of page.fill.fields) {
+        // A file Odos attached is replaced by the new profile's; one the applicant chose is kept.
+        if (f.type === 'file' && f.status === 'verified' && f.source !== 'manual' && f.documentRole && f.documentRole !== 'other') {
+          const file = this.documents[f.documentRole];
+          if (file && file.fileName !== f.matchedValue) {
+            const outcome = attachApplicationDocument(f, { ...this.fillInput(), adapterId: this.adapter.id });
+            f.status = outcome.status;
+            f.statusReason = outcome.reason;
+            f.matchedValue = outcome.value;
+            f.documentFileName = file.fileName;
+          }
+          continue;
+        }
         if (!f.canonical || (f.source !== 'profile' && hasAnswer(f))) continue;
         const value = resolveCanonicalValue(f.canonical, this.profile, this.data.answers, { rowIndex: f.rowIndex, question: f.label, jobCountry: this.job.location });
         if (!value || value === f.matchedValue) continue;
@@ -421,7 +434,7 @@ export class ApplicationRun {
       profile: this.profile,
       answers: this.data.answers,
       answerContext: this.answerContext,
-      documentSelections: this.application.documentSelections,
+      documentSelections: this.documentSelections,
       documents: this.documents,
       resumeFile: this.documents.resume || null,
       semanticMatch: semanticMatch,
@@ -645,6 +658,7 @@ export class ApplicationRun {
       onViewApplication: () => openSubmittedApplication(this.application.id),
       onUndoPrefill: () => this.undoCurrentPage(),
       documents: this.data.profile.resumes,
+      documentDefaults: profileSetDocuments(this.data.profile, this.profileSetId),
       onChooseDocument: (field: FormField, id: string | null) => this.chooseDocument(field, id),
       onFillField: (field: FormField, value: string, remember: boolean, scope?: 'personal' | 'employer' | 'application') => this.fillFromPanel(field, value, remember, scope),
       answerContext: this.answerContext,
@@ -800,8 +814,23 @@ export class ApplicationRun {
     return merged;
   }
 
+  /**
+   * Which saved file each upload gets: what the applicant chose for this application, else the
+   * chosen profile's own résumé or cover letter, else the default.
+   */
+  private get documentSelections(): Application['documentSelections'] {
+    const selections = { ...profileSetDocuments(this.data.profile, this.profileSetId), ...this.application.documentSelections };
+    return Object.keys(selections).length ? selections : undefined;
+  }
+
+  private async loadDocuments(): Promise<void> {
+    if (this.adapter.id === 'workday') return;
+    const roles: DocumentRole[] = ['resume', 'cover_letter', 'other'];
+    await Promise.all(roles.map(role => this.loadDocument(role)));
+  }
+
   private async loadDocument(role: DocumentRole): Promise<void> {
-    const meta = documentForRole(this.data.profile, this.application.documentSelections, role);
+    const meta = documentForRole(this.data.profile, this.documentSelections, role);
     delete this.documents[role];
     if (meta) {
       const binary = await getResumeFile(meta.id);
@@ -813,7 +842,7 @@ export class ApplicationRun {
     const role = roleForUpload(field);
     this.application = await setApplicationDocument(this.application.id, role, id);
     field.documentRole = role;
-    field.documentFileName = documentForRole(this.data.profile, this.application.documentSelections, role)?.fileName;
+    field.documentFileName = documentForRole(this.data.profile, this.documentSelections, role)?.fileName;
     if (id && role !== 'other' && this.adapter.id !== 'workday') {
       await this.loadDocument(role);
       const outcome = attachApplicationDocument(field, { ...this.fillInput(), adapterId: this.adapter.id });
@@ -903,7 +932,7 @@ export class ApplicationRun {
     return {
       applicationId: this.application.id,
       submittedAnswers: { ...this.submittedSoFar, ...snapshotAnswers(this.currentPage?.fill.fields || [], this.currentPage?.index, this.currentPage?.title) },
-      resumeId: documentForRole(this.data.profile, this.application.documentSelections, 'resume')?.id
+      resumeId: documentForRole(this.data.profile, this.documentSelections, 'resume')?.id
     };
   }
 
