@@ -316,7 +316,7 @@ describe('Choosing which set of details an application uses', () => {
     await vi.waitFor(() => expect(panelRoot(run)?.querySelector('[data-choice]')).toBeTruthy());
 
     const shadow = panelRoot(run)!;
-    expect(shadow.getElementById('review-heading')!.textContent).toBe('Which details should Odos use?');
+    expect(shadow.getElementById('review-heading')!.textContent).toBe('Which profile should Odos use?');
     expect([...shadow.querySelectorAll('[data-choice]')].map(b => (b as HTMLElement).dataset.choice)).toEqual(['primary', 'canada']);
     // The job is in Ontario: the Canadian set is marked, and still nothing is filled.
     expect(shadow.querySelector('[data-choice="canada"]')!.textContent).toContain('Matches this job');

@@ -306,7 +306,7 @@ describe('Review panel: group card', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the group title and one editable line per question; Approve returns every line', async () => {
+  it('shows the group title and one line per question; Edit opens every line, and Approve returns them all', async () => {
     vi.spyOn(ReviewPanelController.prototype as any, 'trusted').mockReturnValue(true);
     document.body.innerHTML = ADDRESS;
     const fields = discover().filter((f) => ['a1', 'ci', 'zip'].includes(f.id));
@@ -320,7 +320,11 @@ describe('Review panel: group card', () => {
     expect(heading.textContent).toBe('Address <b>');
     expect(shadow.querySelectorAll('#review-heading')).toHaveLength(1);
     expect([...shadow.querySelectorAll('.card-line h3')].map((h) => h.textContent!.trim())).toEqual(['Address line 1', 'City', 'Postal code']);
-    const controls = [...shadow.querySelectorAll<HTMLInputElement>('.card-line input:not([data-remember])')];
+    // Read first: each line shows its answer, and the one Odos has nothing for says so.
+    expect([...shadow.querySelectorAll('.card-line .card-value')].map((v) => v.textContent)).toEqual(['12 St James Square', 'Toronto', 'No answer yet']);
+    expect([...shadow.querySelectorAll('.card-actions [data-card]')].map((b) => b.textContent)).toEqual(['Approve', 'Edit', 'Skip']);
+    shadow.querySelector<HTMLElement>('[data-card="edit"]')!.click();
+    const controls = [...shadow.querySelectorAll<HTMLInputElement>('.card-line input')];
     expect(controls.map((c) => c.value)).toEqual(['12 St James Square', 'Toronto', '']);
     controls[2].value = 'M5V 2T6';
     controls[2].dispatchEvent(new Event('input', { bubbles: true }));

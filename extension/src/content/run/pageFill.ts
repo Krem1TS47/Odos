@@ -19,6 +19,8 @@ export interface PageFillInput {
   resumeFile: ResumeFile | null;
   documents?: Partial<Record<DocumentRole, ResumeFile>>;
   documentSelections?: Application['documentSelections'];
+  /** The selections as they are now: the applicant can choose another file while a fill runs. */
+  currentDocumentSelections?: () => Application['documentSelections'];
   answerContext?: AnswerContext;
   semanticMatch?: SemanticMatchFn;
   doc?: Document;
@@ -116,6 +118,7 @@ function checkCommits(page: PageFillResult, input: PageFillInput) {
   for (const field of page.fields) {
     if (field.type === 'file') {
       const role = roleForUpload(field);
+      if (input.currentDocumentSelections) input.documentSelections = input.currentDocumentSelections();
       const selected = documentForRole(input.profile, input.documentSelections, role);
       field.documentRole = role;
       field.documentFileName = selected?.fileName;
@@ -182,6 +185,7 @@ export async function refreshCurrentPage(page: PageFillResult, input: PageFillIn
     }
     pending.push(...owed);
     if (!pending.length) break;
+    if (input.currentDocumentSelections) input.documentSelections = input.currentDocumentSelections();
     const result = await executeAutofill(pending, { ...input, adapterId: input.adapter.id, carried });
     // One attempt each: an approval that could not be used is not kept for a later pass.
     carried.forEach((_, key) => { if (owed.some(f => f.questionKey === key)) carried.delete(key); });

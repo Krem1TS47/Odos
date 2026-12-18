@@ -113,8 +113,17 @@ export const PANEL_CSS = theme + `
   .odos-panel-collapsed .odos-bubble { box-shadow: none; background: transparent; padding: 0; color: var(--odos-muted); }
   .card-line { display: grid; gap: 6px; margin-block-end: 12px; }
   .card-value { padding: 7px 8px; border: 1px solid var(--odos-rule); border-radius: 6px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .card-remember { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--odos-muted); }
-  .card-remember[hidden] { display: none; }
+  .card-empty { color: var(--odos-muted); border-style: dashed; }
+  .card-choices { display: grid; gap: 4px; }
+  .card-choices label { display: flex; align-items: start; gap: 8px; padding: 6px 8px; border: 1px solid var(--odos-rule); border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .card-choices label:has(input:checked) { border-color: var(--odos-plum); }
+  .card-choices input { margin: 2px 0 0; accent-color: var(--odos-plum); }
+  .answer-tag { margin-inline-start: 6px; padding: 1px 6px; border-radius: 9px; background: #efe9f0; color: var(--odos-plum); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .answer-tag[data-decision="edited"] { background: #f9f3e8; color: var(--odos-amber); }
+  .answer-tag[data-decision="skipped"] { background: #eee; color: var(--odos-muted); }
+  .earlier-row { display: grid; gap: 2px; padding-block: 8px; }
+  .earlier-row .field-title { font-size: 13px; margin: 0; }
+  .offer-was { color: var(--odos-muted); font-size: 12px; }
   .card-notice { padding: 8px 10px; margin-block-end: 10px; background: #f9f3e8; border-radius: 7px; color: var(--odos-amber); font-size: 13px; }
   .card-actions { margin-block: 4px 6px; }
   .choice-hint { font-size: 11px; font-weight: 400; color: var(--odos-muted); margin-inline-start: 6px; }

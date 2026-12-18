@@ -8,7 +8,7 @@ export const PRIMARY_SET_ID = 'primary';
 export interface ProfileSetChoice {
   id: string;
   label: string;
-  /** One line that tells the sets apart: the address they would fill. */
+  /** One line that tells the profiles apart: the address and phone they would fill. */
   detail: string;
   country?: string;
 }
@@ -18,13 +18,13 @@ function describe(id: string, label: string, contact: Pick<Profile['contact'], '
   const place = [city, state, country].filter(Boolean).join(', ') || contact.location;
   return {
     id,
-    label: label || country || place || (id === PRIMARY_SET_ID ? 'Primary details' : 'Unnamed set'),
+    label: label || country || place || (id === PRIMARY_SET_ID ? 'Main profile' : 'Unnamed profile'),
     detail: [place, contact.phone].filter(Boolean).join(' · '),
     country: countryCode(country) ?? locationCountry(place)
   };
 }
 
-/** Every set the applicant can fill from, the profile's own details first. */
+/** Every country profile the applicant can fill from, the main one first. */
 export function profileSetChoices(profile: Profile): ProfileSetChoice[] {
   return [
     describe(PRIMARY_SET_ID, profile.primarySetLabel, profile.contact),
@@ -58,9 +58,10 @@ export function suggestedSetId(choices: ProfileSetChoice[], location: string | u
 export function applyProfileSet(profile: Profile, setId: string | undefined): Profile {
   const set = profile.sets.find(candidate => candidate.id === setId);
   if (!set) return profile;
-  const { contact, ...sections } = set.data;
-  // Generic on purpose: a contact field or a section added to the set schema is applied here
-  // without further code.
+  const { contact, workAuthorization } = set.data;
+  // Work authorization a profile leaves untouched is the shared one.
+  const sections = workAuthorization.authorizedCountries.length || workAuthorization.requiresSponsorship !== null ? { workAuthorization } : {};
+  // Generic on purpose: a contact field added to the set schema is applied here without further code.
   const filled: Partial<Profile['contact']> = Object.fromEntries(Object.entries(contact)
     .filter(([, value]) => typeof value === 'string' ? value : Object.values(value).some(Boolean)));
   const { city, state, country } = contact.address;

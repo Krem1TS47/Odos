@@ -17,8 +17,8 @@ const ADDRESS_FIELDS: [keyof ProfileSet['data']['contact']['address'], string, b
 ];
 
 /**
- * Details that differ by where the job is. The Address, phone and Work Authorization above are
- * the first set; each set here replaces them for the applications the applicant picks it for.
+ * Country profiles. The address, phone and work authorization above are the main profile; each
+ * profile here replaces them for the applications the applicant picks it for.
  */
 export const ProfileSetsEditor: React.FC<Props> = ({ profile, onChange }) => {
   const editSet = (id: string, edit: (set: ProfileSet) => ProfileSet) =>
@@ -30,14 +30,16 @@ export const ProfileSetsEditor: React.FC<Props> = ({ profile, onChange }) => {
 
   return (
     <details className="profile-section">
-      <summary>Other addresses{profile.sets.length ? ` (${profile.sets.length})` : ''}</summary>
+      <summary>Country profiles{profile.sets.length ? ` (${profile.sets.length + 1})` : ''}</summary>
       <CardContent className="space-y-5">
         <p className="text-sm text-muted-foreground">
-          Keep a second address, phone number and work authorization, for example for jobs in another country.
-          When you have more than one, Odos asks which to use before it fills an application.
+          Keep a profile for each country you apply in: its own address, phone number and work authorization.
+          The details above are your main profile; a profile here replaces only what you fill in. When you have
+          more than one, Odos asks which to use before it fills an application. Which résumé to attach is
+          chosen on each application, not here.
         </p>
         <div className="space-y-1.5">
-          <Label htmlFor="primary-set-label">Name for the address above</Label>
+          <Label htmlFor="primary-set-label">Country of your main profile</Label>
           <Input id="primary-set-label" type="text" value={profile.primarySetLabel} placeholder={profile.contact.address.country || 'e.g. United States'}
             onChange={e => onChange(prev => ({ ...prev, primarySetLabel: e.target.value }))} />
         </div>
@@ -47,16 +49,16 @@ export const ProfileSetsEditor: React.FC<Props> = ({ profile, onChange }) => {
           const field = (name: string) => `set-${set.id}-${name}`;
           return (
             <fieldset key={set.id} className="space-y-4 rounded-md border p-4">
-              <legend className="px-1 text-sm font-semibold">{set.label || `Address ${index + 2}`}</legend>
+              <legend className="px-1 text-sm font-semibold">{set.label || `Profile ${index + 2}`}</legend>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor={field('label')}>Name</Label>
+                  <Label htmlFor={field('label')}>Country or name</Label>
                   <Input id={field('label')} type="text" value={set.label} placeholder="e.g. Canada"
                     onChange={e => editSet(set.id, current => ({ ...current, label: e.target.value }))} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor={field('phone')}>Phone Number</Label>
-                  <Input id={field('phone')} type="tel" value={contact.phone} placeholder="Blank = the phone number above"
+                  <Input id={field('phone')} type="tel" value={contact.phone} placeholder="Blank = your main phone number"
                     onChange={e => editContact(set.id, { phone: e.target.value })} />
                 </div>
                 {ADDRESS_FIELDS.map(([key, label, wide]) => (
@@ -68,7 +70,7 @@ export const ProfileSetsEditor: React.FC<Props> = ({ profile, onChange }) => {
                 ))}
                 <div className="md:col-span-2 space-y-1.5">
                   <Label htmlFor={field('location')}>Location shown as one line</Label>
-                  <Input id={field('location')} type="text" value={contact.location} placeholder="Blank = City, State, Country from this address"
+                  <Input id={field('location')} type="text" value={contact.location} placeholder="Blank = from this address, or your main location"
                     onChange={e => editContact(set.id, { location: e.target.value })} />
                 </div>
                 <div className="space-y-1.5">
@@ -88,14 +90,14 @@ export const ProfileSetsEditor: React.FC<Props> = ({ profile, onChange }) => {
                 </div>
               </div>
               <Button type="button" variant="ghost" size="sm" onClick={() => onChange(prev => ({ ...prev, sets: prev.sets.filter(other => other.id !== set.id) }))}>
-                <Trash2 className="h-4 w-4 mr-1" aria-hidden="true" /> Remove {set.label || 'this address'}
+                <Trash2 className="h-4 w-4 mr-1" aria-hidden="true" /> Remove {set.label || 'this profile'}
               </Button>
             </fieldset>
           );
         })}
 
         <Button type="button" variant="outline" size="sm" onClick={() => onChange(prev => ({ ...prev, sets: [...prev.sets, ProfileSetSchema.parse({})] }))}>
-          <Plus className="h-4 w-4 mr-1" aria-hidden="true" /> Add another address
+          <Plus className="h-4 w-4 mr-1" aria-hidden="true" /> Add a country profile
         </Button>
       </CardContent>
     </details>

@@ -94,11 +94,10 @@ export const ResumeMetadataSchema = z.object({
 });
 
 /**
- * A named set of details that differ by where the job is: address, phone, work authorization.
- * `data` is a partial profile laid over the shared one (see core/profileSets.ts). `contact`
- * values replace the shared ones when filled in; any other section present replaces the shared
- * section whole. Letting a set carry its own education, experience or documents later means
- * adding those optional fields here and nothing else.
+ * A country profile: the address, phone and work authorization the applicant uses for jobs in
+ * one country. Everything it leaves blank comes from the shared profile. `data` is a partial
+ * profile laid over the shared one (see core/profileSets.ts). Which résumé to attach is not
+ * part of a profile: it is chosen on the résumé card of each application.
  */
 export const ProfileSetSchema = z.object({
   id: z.string().default(() => crypto.randomUUID()),

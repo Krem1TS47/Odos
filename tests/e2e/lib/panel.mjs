@@ -28,18 +28,21 @@ export async function inPanel(cdp, body, arg = null) {
 
 export const readPanel = cdp => inPanel(cdp, `
   const card = this.querySelector('.proposal-card');
-  const box = card?.querySelector('.card-line input:not([data-remember]), .card-line select, .card-line textarea');
+  // Read mode shows the answer as text; the editor is there after Edit, or when Odos had no answer.
+  const box = card?.querySelector('.card-line input, .card-line select, .card-line textarea');
+  const shown = el => el ? (el.classList.contains('card-empty') ? '' : el.textContent) : null;
   const focus = this.activeElement;
   return {
     card: card ? this.getElementById('review-heading').textContent.trim() : null,
     lines: card ? [...card.querySelectorAll('.card-line')].map(line => [
       line.querySelector('.field-title').textContent.trim(),
-      line.querySelector('input:not([data-remember]), select, textarea')?.value ?? line.querySelector('.card-value')?.textContent ?? ''
+      line.querySelector('input, select, textarea')?.value ?? shown(line.querySelector('.card-value')) ?? ''
     ]) : [],
     bubble: this.querySelector('.odos-bubble')?.textContent ?? null,
     character: this.querySelector('.odos-character')?.dataset.state ?? null,
     kind: card?.querySelector('.question-kind')?.textContent || '',
-    value: box ? (box.multiple ? [...box.selectedOptions].map(o => o.value).join('; ') : box.value) : card?.querySelector('.card-value')?.textContent ?? null,
+    mode: card?.dataset.mode ?? null,
+    value: box ? (box.multiple ? [...box.selectedOptions].map(o => o.value).join('; ') : box.value) : shown(card?.querySelector('.card-value')),
     buttons: card ? [...card.querySelectorAll('[data-card]')].map(b => b.textContent.trim()) : [],
     notice: card?.querySelector('.card-notice:not([hidden])')?.textContent || '',
     focus: focus ? (focus.dataset.card || focus.tagName.toLowerCase()) : null,

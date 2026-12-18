@@ -52,6 +52,17 @@ describe('country-specific sets of details', () => {
     expect(profileSetChoices(ProfileSchema.parse(DEFAULT_PROFILE))).toHaveLength(1);
   });
 
+  it('a profile that fills in no work authorization keeps the shared one', () => {
+    expect(applyProfileSet(profile, 'de').workAuthorization).toEqual({ authorizedCountries: ['United States'], requiresSponsorship: false });
+    const onlySponsorship = { ...profile, sets: [{ ...profile.sets[1], data: { ...profile.sets[1].data, workAuthorization: { authorizedCountries: [], requiresSponsorship: true } } }] };
+    expect(applyProfileSet(onlySponsorship, 'de').workAuthorization).toEqual({ authorizedCountries: [], requiresSponsorship: true });
+  });
+
+  it('a profile holds no documents: which résumé to attach is chosen on each application', () => {
+    const parsed = ProfileSchema.parse({ ...profile, sets: [{ id: 'x', label: 'X', documents: { resume: 'old-id' } }] });
+    expect(parsed.sets[0]).not.toHaveProperty('documents');
+  });
+
   it.each([
     ['Toronto, ON', 'CA'],
     ['Toronto, Ontario, Canada', 'CA'],

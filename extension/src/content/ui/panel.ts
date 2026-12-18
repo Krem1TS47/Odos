@@ -51,6 +51,8 @@ export interface ReviewPanelOptions {
   onFillField?: (field: FormField, value: string, remember: boolean, scope?: AnswerScopeKind) => Promise<FillOutcome>;
   /** Fields the user filled by hand since discovery (offered for saving on submit). */
   getManualEdits?: () => ManualEdit[];
+  /** Answers entered on earlier steps of a step-by-step application, for the review before submitting. */
+  earlierAnswers?: { label: string; value: string; decision?: 'approved' | 'edited' | 'skipped'; step: string }[];
   onSaveAnswers?: (edits: ManualEdit[]) => Promise<void>;
   /** Returns the run diagnostics as text for the "Copy diagnostics" action. */
   getDiagnostics?: () => string;
@@ -95,6 +97,8 @@ interface WaitingCard {
   /** The applicant chose to answer a custom dropdown on the page; holds the value it had then. */
   picking?: string;
   rendered?: boolean;
+  /** The applicant pressed Edit (true) or cancelled the edit (false). Unset: read mode when there is an answer. */
+  editing?: boolean;
   /** A card about adding rows rather than about an answer: its question, already worded. */
   rows?: string;
   resolve: (decision: Decision) => void;
@@ -106,6 +110,10 @@ export interface PanelQuestion {
   message?: string;
   choices: Array<{ id: string; label: string; detail?: string; suggested?: boolean }>;
 }
+
+/** How the applicant decided a question's card, shown beside the answer in the review. */
+const decisionTag = (decision?: 'approved' | 'edited' | 'skipped') =>
+  decision ? ` <span class="answer-tag" data-decision="${decision}">${decision === 'approved' ? 'Approved' : decision === 'edited' ? 'Edited by you' : 'Skipped'}</span>` : '';
 
 type CharacterState = 'idle' | 'asking' | 'done' | 'problem';
 
@@ -156,7 +164,7 @@ export class ReviewPanelController {
     if (choices.length < 2) return null;
     const suggested = suggestedSetId(choices, job.location);
     return {
-      title: 'Which details should Odos use?',
+      title: 'Which profile should Odos use?',
       message: [job.title, job.location].filter(Boolean).join(' · '),
       choices: choices.map(choice => ({ ...choice, suggested: choice.id === suggested }))
     };
@@ -266,34 +274,82 @@ export class ReviewPanelController {
     return event.isTrusted;
   }
 
-  private cardLine(field: FormField, value: string | null, source: string | undefined, i: number, heading: string): string {
+  /**
+   * The editor for one question on a card, matching the kind of control the form uses: a list of
+   * radio buttons or tick boxes, a dropdown, a date, a long-answer box, or a typed line.
+   */
+  private cardEditor(f: FormField, value: string, i: number): string {
+    const options = f.options || [];
+    const wanted = (f.multiple || f.type === 'checkbox_group' ? value.split(';') : [value]).map(v => v.trim()).filter(Boolean);
+    const chosen = (o: string) => wanted.some(v => sameText(v, o));
+    const many = f.multiple || f.type === 'checkbox_group';
+    const choice = (type: 'radio' | 'checkbox', text: string, val: string, on: boolean) =>
+      `<label><input type="${type}" name="card-line-${i}" value="${escapeHtml(val)}" ${on ? 'checked' : ''}> <span>${escapeHtml(text)}</span></label>`;
+    const choices = (list: string[], type: 'radio' | 'checkbox') => `<div class="card-choices" data-choices role="${type === 'radio' ? 'radiogroup' : 'group'}" aria-label="Answer">
+      ${list.map(o => choice(type, o, o, chosen(o))).join('')}</div>`;
+    // A single tick box: ticking it is the answer, and "No" leaves it alone (an empty line is a skip).
+    if (!options.length && (f.type === 'checkbox' || f.type === 'radio')) {
+      return `<div class="card-choices" data-choices role="radiogroup" aria-label="Answer">${choice('radio', 'Yes', value || 'Yes', Boolean(value))}${choice('radio', 'No', '', !value)}</div>`;
+    }
+    if (options.length && many && f.type !== 'select') return choices(options, 'checkbox');
+    if (options.length && (f.type === 'radio' || f.type === 'radio_group' || f.type === 'button_group') && options.length <= 8) return choices(options, 'radio');
+    if (options.length) {
+      const opts = options.map(o => `<option value="${escapeHtml(o)}" ${chosen(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
+      // A proposal that is not one of the form's choices selects nothing, and says what it was.
+      const first = many || options.some(chosen) ? '' : `<option value="" selected>${value ? 'Closest choice to “' + escapeHtml(value) + '”' : 'Choose…'}</option>`;
+      return `<select ${many ? 'multiple aria-label="Choose one or more answers"' : 'aria-label="Choose an answer"'}>${first}${opts}</select>`;
+    }
+    if (f.type === 'textarea') return `<textarea aria-label="Answer" rows="4">${escapeHtml(value)}</textarea>`;
+    const format = f.dateParts ? (f.dateParts.day ? 'date' : f.dateParts.month ? 'month' : 'text') : f.element.getAttribute('type');
+    const type = format === 'date' || format === 'month' ? format : f.type === 'email' || f.type === 'tel' || f.type === 'url' ? f.type : 'text';
+    return `<input type="${type}" placeholder="${f.dateParts && type === 'text' ? 'Enter the year' : 'Type an answer'}" value="${escapeHtml(value)}" aria-label="Answer" />`;
+  }
+
+  /** A custom dropdown whose choices Odos cannot list is answered on the form, not in the card. */
+  private static onPageOnly(f: FormField): boolean {
+    return f.type === 'combobox' && !f.options?.length;
+  }
+
+  private cardLine(field: FormField, value: string | null, source: string | undefined, i: number, heading: string, editing: boolean): string {
     const label = escapeHtml(field.label || field.name || 'Application question');
     const { kind } = this.card!.proposal;
+    const onPage = ReviewPanelController.onPageOnly(field);
     let control: string;
-    if (kind === 'file') control = `<p class="card-value">${escapeHtml(value || 'No file chosen')}</p>`;
-    else if (field.type === 'combobox') control = value ? `<p class="card-value">${escapeHtml(value)}</p>` : '';
-    else control = this.answerControl(field, value || '', true);
+    const files = this.card!.proposal.documents || [];
+    // Choosing another saved file: one radio button per file, the proposed one selected.
+    if (kind === 'file' && editing) control = `<div class="card-choices" data-choices role="radiogroup" aria-label="Saved files">${files.map(doc =>
+      `<label><input type="radio" name="card-line-${i}" value="${escapeHtml(doc.id)}" ${doc.current ? 'checked' : ''}> <span>${escapeHtml(doc.fileName)}</span></label>`).join('')}</div>`;
+    else if (kind === 'file') control = `<p class="card-value">${escapeHtml(value || 'No file chosen')}</p>`;
+    else if (editing && !onPage) control = this.cardEditor(field, value || '', i);
+    else control = value ? `<p class="card-value">${escapeHtml(value)}</p>` : '<p class="card-value card-empty">No answer yet</p>';
     const from = kind === 'file' ? 'From your saved documents' :
-      value ? SOURCE_TEXT[source || ''] || '' : field.type === 'combobox' ? 'Odos has no saved answer. Choose one on the page.' : 'Odos has no saved answer for this.';
+      value ? SOURCE_TEXT[source || ''] || '' : onPage ? 'Odos has no saved answer. Choose one on the page.' : 'Odos has no saved answer for this.';
     return `<div class="card-line" data-line="${i}">
       <${heading} class="field-title"${i === 0 && heading === 'h2' ? ' id="review-heading" tabindex="-1"' : ''}>${kind === 'file' ? 'Attach: ' : ''}${label}</${heading}>
       ${control}
       ${from ? `<p class="field-meta">${escapeHtml(from)}</p>` : ''}
-      ${kind === 'answer' && field.type !== 'combobox' ? '<label class="card-remember" hidden><input type="checkbox" data-remember> Remember this answer</label>' : ''}
     </div>`;
   }
 
+  /**
+   * One card: the answer Odos would enter, then Approve, Edit or Skip. Edit swaps the answer for
+   * an editor of the question's own kind. A question with no answer opens in the editor.
+   */
   private showCard(): void {
     const card = this.card!;
     // Already on screen: leave it exactly as it is, including what was typed and where focus is.
     if (card.rendered && this.shadow!.querySelector('.proposal-card')) return;
     const { fields, values, sources, kind } = card.proposal;
     const step = `Question ${card.number}`;
-    const custom = fields.length === 1 && fields[0].type === 'combobox' && kind === 'answer';
+    const custom = fields.length === 1 && ReviewPanelController.onPageOnly(fields[0]) && kind === 'answer';
     const hasValue = values.some(Boolean);
     const required = fields.some(f => f.required);
-    const primary = card.rows ? 'Add' : kind === 'file' ? 'Attach' : custom && !hasValue ? '' : hasValue ? 'Approve' : 'Fill';
     const picking = card.picking !== undefined;
+    const answer = kind === 'answer' && !card.rows;
+    // A file card can swap the proposed file for another saved one of the same kind.
+    const otherFiles = kind === 'file' && (card.proposal.documents?.length ?? 0) > 1;
+    const editing = otherFiles ? card.editing === true : answer && !custom && !picking && (card.editing ?? !hasValue);
+    const primary = card.rows ? 'Add' : kind === 'file' ? 'Attach' : custom && !hasValue ? '' : !hasValue ? 'Fill' : editing ? 'Use this answer' : 'Approve';
     const bubble = card.rows || bubbleText(card.proposal);
     this.shadow!.innerHTML = `
       <style>${PANEL_CSS}</style>
@@ -308,20 +364,22 @@ export class ReviewPanelController {
           </div>
         </header>
         <div id="panel-content">
-          <div class="odos-body proposal-card">
+          <div class="odos-body proposal-card" data-mode="${editing ? 'edit' : 'read'}">
             <p class="card-notice" role="status" ${this.notice ? '' : 'hidden'}>${escapeHtml(this.notice)}</p>
             <p class="question-kind ${required ? '' : 'optional-kind'}">${step}${card.rows ? '' : required ? ' · Required' : ' · Optional'}</p>
             ${card.rows ? `<h2 id="review-heading" tabindex="-1" class="field-title">${escapeHtml(card.rows)}</h2>
               <p class="field-meta">Odos presses the form’s Add button and then asks about each new line. The form decides how many appear.</p>` : ''}
             ${fields.length > 1 ? `<h2 id="review-heading" tabindex="-1" class="field-title">${escapeHtml(card.proposal.title || 'These answers')}</h2>` : ''}
-            ${fields.map((f, i) => this.cardLine(f, values[i], sources[i], i, fields.length === 1 ? 'h2' : 'h3')).join('')}
+            ${fields.map((f, i) => this.cardLine(f, values[i], sources[i], i, fields.length === 1 ? 'h2' : 'h3', editing)).join('')}
             ${picking ? '<p class="field-meta" role="status">Choose your answer on the page. Odos carries on once you have.</p>' : ''}
             <div class="fill-actions card-actions">
               ${primary && !picking ? `<button type="button" data-card="approve">${primary}</button>` : ''}
+              ${answer && hasValue && !editing && !picking ? '<button type="button" class="secondary" data-card="edit">Edit</button>' : ''}
+              ${otherFiles && !editing ? '<button type="button" class="secondary" data-card="edit">Choose another</button>' : ''}
               ${custom && !hasValue && !picking ? '<button type="button" data-card="pick">Choose on the page</button>' : ''}
               <button type="button" class="secondary" data-card="skip">${card.rows ? 'Don’t add' : 'Skip'}</button>
             </div>
-            ${custom && hasValue && !picking ? '<button type="button" class="text-btn" data-card="pick">Choose a different one on the page</button>' : ''}
+            ${editing && hasValue ? `<button type="button" class="text-btn" data-card="back">${kind === 'file' ? 'Cancel' : 'Cancel edit'}</button>` : ''}
           </div>
         </div>
       </aside>`;
@@ -329,44 +387,46 @@ export class ReviewPanelController {
     this.bindHeader();
     const panel = this.shadow!.querySelector<HTMLElement>('.odos-panel')!;
     const lines = Array.from(panel.querySelectorAll<HTMLElement>('.card-line'));
-    const controls = lines.map(line => line.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:not([data-remember]), select, textarea'));
-    const read = (control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) =>
-      control instanceof HTMLSelectElement && control.multiple ? Array.from(control.selectedOptions, o => o.value).join('; ') : control.value.trim();
-    const initial = controls.map(control => control ? read(control) : '');
-    // An untouched control stands for the proposal itself, so its source is kept when written.
+    /** What a line's editor holds now, or null when the line is not being edited. */
+    const read = (line: HTMLElement): string | null => {
+      const list = line.querySelector('[data-choices]');
+      if (list) return Array.from(list.querySelectorAll<HTMLInputElement>('input:checked'), box => box.value).join('; ');
+      const control = line.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea');
+      if (!control) return null;
+      return control instanceof HTMLSelectElement && control.multiple ? Array.from(control.selectedOptions, o => o.value).join('; ') : control.value.trim();
+    };
+    const initial = lines.map(read);
+    // An untouched editor stands for the proposal itself, so its source is kept when written.
     const valueOf = (i: number) => {
-      const control = controls[i];
-      if (!control) return values[i] ?? '';
-      const now = read(control);
-      return now === initial[i] ? values[i] ?? '' : now;
+      const now = read(lines[i]);
+      return now === null || now === initial[i] ? values[i] ?? '' : now;
     };
-    const remembered = (i: number) => lines[i].querySelector<HTMLInputElement>('[data-remember]');
-    const offerRemember = (i: number) => {
-      const box = remembered(i)?.parentElement;
-      if (!box) return;
-      const value = valueOf(i);
-      const known = sources[i] === 'profile' || sources[i] === 'answer' || sources[i] === 'existing';
-      box.hidden = !value || (value === (values[i] ?? '') && known);
-    };
-    controls.forEach((control, i) => {
-      for (const type of ['input', 'change']) control?.addEventListener(type, () => offerRemember(i));
-      offerRemember(i);
-    });
     const approve = () => {
+      if (kind === 'file') {
+        const chosen = card.proposal.documents?.find(doc => doc.id === read(lines[0]));
+        // The file already proposed needs no change; another one is named by its id.
+        return this.resolveCard(chosen && !chosen.current ? { action: 'fill', values: [chosen.fileName], documentId: chosen.id } : { action: 'fill', values: [values[0] ?? ''] });
+      }
       const filled = fields.map((_, i) => valueOf(i));
       // Approving an answer with nothing in it is leaving the question alone.
-      if (!card.rows && kind === 'answer' && filled.every(value => !value)) return this.resolveCard({ action: 'skip' });
-      this.resolveCard({ action: 'fill', values: filled, remember: fields.map((_, i) => {
-        const box = remembered(i);
-        return Boolean(box?.checked && !box.parentElement!.hidden);
-      }) });
+      if (answer && filled.every(value => !value)) return this.resolveCard({ action: 'skip' });
+      this.resolveCard({ action: 'fill', values: filled });
+    };
+    const redraw = (edit: boolean) => {
+      card.editing = edit;
+      card.rendered = false;
+      // The applicant is working in the panel now, so the editor (or Approve) takes focus.
+      card.focus = true;
+      this.showCard();
     };
     panel.addEventListener('click', event => {
       const action = (event.target as Element).closest<HTMLElement>('[data-card]')?.dataset.card;
       if (!action || !this.trusted(event) || this.card !== card) return;
       if (action === 'approve') approve();
       else if (action === 'skip') this.resolveCard({ action: 'skip' });
-      else this.pickOnPage(card);
+      else if (action === 'back') redraw(false);
+      else if (action === 'pick' || custom) this.pickOnPage(card);
+      else redraw(true);
     });
     panel.addEventListener('keydown', event => {
       if (!this.trusted(event) || event.repeat || this.card !== card || event.isComposing) return;
@@ -375,7 +435,9 @@ export class ReviewPanelController {
         // The key belongs to the card: the page must not also close a dialog on it.
         event.preventDefault();
         event.stopPropagation();
-        this.resolveCard({ action: 'skip' });
+        // While editing an answer Odos had, Escape puts that answer back; otherwise it skips.
+        if (editing && hasValue) redraw(false);
+        else this.resolveCard({ action: 'skip' });
       } else if (event.key === 'Enter' && !event.shiftKey && !picking && primary && !target.closest('button, select, textarea, summary')) {
         event.preventDefault();
         event.stopPropagation();
@@ -384,8 +446,8 @@ export class ReviewPanelController {
     });
     if (fields[0]) this.revealOnPage(fields[0]);
     if (card.focus) {
-      const first = !hasValue && controls[0] || panel.querySelector<HTMLElement>('[data-card]');
-      first?.focus({ preventScroll: true });
+      const editor = editing ? panel.querySelector<HTMLElement>('.card-line input:checked, .card-line input, .card-line select, .card-line textarea') : null;
+      (editor || panel.querySelector<HTMLElement>('[data-card]'))?.focus({ preventScroll: true });
     }
   }
 
@@ -543,7 +605,10 @@ export class ReviewPanelController {
     const verified = filledFields.filter(field => field.status !== 'unverified');
     const total = filledFields.length + emptyFields.length;
     const reviewCount = total - verified.length;
-    const heading = pageStatus?.readyToSubmit ? 'Ready to submit' :
+    // Interactive fill: every answer went through a card, so the summary is the review of those decisions.
+    const asked = [...filledFields, ...emptyFields].some(f => f.cardDecision) || Boolean(this.options.earlierAnswers?.some(a => a.decision));
+    const earlier = pageStatus?.readyToSubmit ? this.options.earlierAnswers || [] : [];
+    const heading = pageStatus?.readyToSubmit ? (asked ? 'Review before you submit' : 'Ready to submit') :
       reviewCount ? `${reviewCount} ${reviewCount === 1 ? 'question needs' : 'questions need'} review` : 'Review your application';
     const verifiedOnly = verified.every(f => !f.confirmedOnForm && f.statusReason !== 'left_blank');
     const countedAs = verifiedOnly ? 'verified' : 'reviewed';
@@ -560,7 +625,7 @@ export class ReviewPanelController {
       const value = f.confirmedOnForm ? 'Confirmed on the form' : f.statusReason === 'left_blank' ? 'Left blank by you' :
         (f.matchedValue || readFieldValue(f) || 'Filled');
       return `<li class="field-item verified-row" data-type="filled" data-index="${i}" data-field-key="${this.fieldKey(f)}">
-        <button type="button" data-go aria-label="Go to question: ${label}"><span class="field-title">${label}</span>
+        <button type="button" data-go aria-label="Go to question: ${label}"><span class="field-title">${label}${decisionTag(f.cardDecision?.action === 'skipped' ? undefined : f.cardDecision?.action)}</span>
         <span class="verified-value">${escapeHtml(value)}</span></button></li>`;
     }).join('');
     this.shadow.innerHTML = `
@@ -581,13 +646,16 @@ export class ReviewPanelController {
             ${this.notice ? `<p class="card-notice" role="status">${escapeHtml(this.notice)}</p>` : ''}
             ${total ? `<progress value="${verified.length}" max="${total}" aria-label="${count}"></progress>
               <p class="review-count">${count}</p>` : ''}
-            ${profileSet ? `<p class="review-count set-line">Filling from: <strong>${escapeHtml(profileSet.label)}</strong>
+            ${profileSet ? `<p class="review-count set-line">Profile: <strong>${escapeHtml(profileSet.label)}</strong>
               ${profileSet.onChange ? '<button type="button" id="btn-change-set" class="text-btn">Change</button>' : ''}</p>` : ''}
             ${captcha?.present ? `<p class="captcha-alert" role="status">Complete the ${escapeHtml(captcha.type || '')} CAPTCHA on the form before submitting.</p>` : ''}
             <ul class="field-list review-list">${mismatchRows}${unanswered.map(({f, i}) => this.renderReviewRow(f, i, 'empty')).join('')}</ul>
             <p id="no-search-results" hidden>No matching questions.</p>
-            ${verified.length ? `<details id="verified-answers"><summary>View ${verified.length} ${countedAs} ${verified.length === 1 ? 'answer' : 'answers'}</summary>
+            ${verified.length ? `<details id="verified-answers" ${asked ? 'open' : ''}><summary>${asked ? 'Your' : 'View'} ${verified.length} ${countedAs} ${verified.length === 1 ? 'answer' : 'answers'}</summary>
               <ul class="field-list">${verifiedRows}</ul></details>` : ''}
+            ${earlier.length ? `<details id="earlier-answers" open><summary>${earlier.length} ${earlier.length === 1 ? 'answer' : 'answers'} from earlier steps</summary>
+              <ul class="field-list">${earlier.map(a => `<li class="field-item earlier-row"><span class="field-title">${escapeHtml(a.label)}${decisionTag(a.decision)}</span>
+                <span class="verified-value">${escapeHtml(a.value)}</span><span class="field-meta">${escapeHtml(a.step)}</span></li>`).join('')}</ul></details>` : ''}
             ${documents ? `<details id="application-documents"><summary>Application documents</summary>${documents}</details>` : ''}
             ${this.renderProposals()}
             <details id="review-tools"><summary>Review tools</summary>
@@ -945,16 +1013,13 @@ export class ReviewPanelController {
    * input. On a card (`forCard`) a proposal that is not word for word one of the choices selects
    * nothing: the first entry says which choice Odos would look for, and leaving it means that.
    */
-  private answerControl(f: FormField, preset: string, forCard = false): string {
+  private answerControl(f: FormField, preset: string): string {
     if (f.type === 'textarea') return `<textarea aria-label="Answer" rows="3">${escapeHtml(preset)}</textarea>`;
     if (f.options && f.options.length > 0) {
-      const wanted = forCard ? (f.multiple ? preset.split(';') : [preset]).filter(v => v.trim()) : [preset];
-      const chosen = (o: string) => forCard ? wanted.some(v => sameText(v, o)) : o === preset;
       const opts = f.options
-        .map((o) => `<option value="${escapeHtml(o)}" ${chosen(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`)
+        .map((o) => `<option value="${escapeHtml(o)}" ${o === preset ? 'selected' : ''}>${escapeHtml(o)}</option>`)
         .join('');
-      const first = !forCard ? (preset || f.multiple ? '' : '<option value="">Choose…</option>') :
-        f.multiple || f.options.some(chosen) ? '' : `<option value="" selected>${preset ? 'Closest choice to “' + escapeHtml(preset) + '”' : 'Choose…'}</option>`;
+      const first = preset || f.multiple ? '' : '<option value="">Choose…</option>';
       return `<select ${f.multiple ? 'multiple aria-label="Choose one or more answers"' : 'aria-label="Choose an answer"'}>${first}${opts}</select>`;
     }
     const format = f.dateParts ? (f.dateParts.day ? 'date' : f.dateParts.month ? 'month' : 'text') : f.element.getAttribute('type');
@@ -993,6 +1058,8 @@ export class ReviewPanelController {
       meta = 'You chose to review this saved answer before using it.';
     } else if (isUnverified) {
       meta = 'Selected, but the page did not confirm it. Check the field.';
+    } else if (f.statusReason === 'applicant_skipped') {
+      meta = 'You skipped this question.' + (suggestion ? ` Odos suggested: ${escapeHtml(suggestion.text)}` : '');
     } else if (isSkipped) {
       meta = f.type === 'file' ? 'Choose ' + escapeHtml(f.documentFileName || 'the file') + ' on the form.' : 'Review this question on the form.';
     } else if (f.statusReason === 'date_format_or_precision') {
@@ -1098,12 +1165,13 @@ export class ReviewPanelController {
       edits.length > 0 && this.options.onSaveAnswers
         ? `
         <div class="save-offer" id="save-offer">
-          <strong>Remember ${edits.length} answer${edits.length === 1 ? '' : 's'} you filled by hand?</strong>
+          <strong>You changed or wrote ${edits.length} answer${edits.length === 1 ? '' : 's'}. Remember ${edits.length === 1 ? 'it' : 'them'} for next time?</strong>
           ${edits
             .map(
               (e, i) => `
             <label><input type="checkbox" data-edit-index="${i}" checked />
-              <span><span class="offer-q">${escapeHtml(e.field.label)}</span><br/><span class="offer-a">${escapeHtml(e.value)}</span></span>
+              <span><span class="offer-q">${escapeHtml(e.field.label)}</span><br/><span class="offer-a">${escapeHtml(e.value)}</span>
+                ${e.was ? `<br/><span class="offer-was">Odos suggested: ${escapeHtml(e.was)}</span>` : ''}</span>
             </label>`
             )
             .join('')}

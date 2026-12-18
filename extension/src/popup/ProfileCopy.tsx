@@ -19,7 +19,7 @@ function profileDetails(profile: Profile) {
   });
   profile.sets.forEach((set, i) => {
     const { phone, location, address } = set.data.contact;
-    add(set.label || `Address ${i + 2}`, {
+    add(set.label || `Profile ${i + 2}`, {
       Phone: phone, Location: location, 'Address line 1': address.line1, 'Address line 2': address.line2, City: address.city,
       'State or province': address.state, 'Postal code': address.postalCode, Country: address.country
     });

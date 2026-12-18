@@ -29,6 +29,13 @@ not pick**.
 - **Job country** (`jobCountry`): a named country ("Toronto, Canada") or a state or province
   ("Austin, TX", "Toronto, ON"). Used only for the suggestion mark.
 
+**Added 2026-12-14: country profiles and a separate résumé choice.** Sets are presented as
+country profiles (Dashboard → Profile → "Country profiles"; the panel asks "Which profile should
+Odos use?"). A set that fills in no work authorization keeps the shared one. Profiles do not
+carry documents: a version that did was built and withdrawn the same day, because a résumé
+changes independently of the country. Instead the résumé card of each application offers every
+saved résumé ("Choose another"), stored per application in `documentSelections`.
+
 Not built from the original proposal: automatic selection (replaced by asking), a picker in the
 popup (the panel asks instead), "make default", and the "Update this set" offer when you edit an
 address on the form (moved to `interactive-fill-plan.md`).

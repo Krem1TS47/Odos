@@ -14,11 +14,13 @@ export interface Proposal {
   kind: 'answer' | 'file';
   /** Heading of a group card ("Work experience 2", "Address"). */
   title?: string;
+  /** A file card: every saved file of this kind, so the applicant can attach a different one. */
+  documents?: { id: string; fileName: string; current: boolean }[];
 }
 
 export type Decision =
   /** Enter these values. A value that differs from the proposal is the applicant's own. */
-  | { action: 'fill'; values: string[]; remember?: boolean[] }
+  | { action: 'fill'; values: string[]; /** A file card: the saved file chosen instead of the proposed one. */ documentId?: string }
   /** Leave the field alone and move on. */
   | { action: 'skip' }
   /** The panel was closed or the page changed: write nothing more in this run. */

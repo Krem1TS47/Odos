@@ -77,6 +77,8 @@ export interface FillResult {
 }
 
 export interface AutofillPayload extends BaseAutofillPayload {
+  /** The document selections as they are now: a file card can change them during a fill. */
+  currentDocumentSelections?: () => BaseAutofillPayload['documentSelections'];
   /**
    * Interactive fill: asked after an answer is looked up and before it is written. Absent, the
    * engine writes without asking, as it always has.
@@ -399,6 +401,7 @@ async function askApplicant(
 function markSkippedByApplicant(field: FormField, proposed: string | null): void {
   field.status = 'skipped';
   field.statusReason = 'applicant_skipped';
+  field.cardDecision = { action: 'skipped' };
   field.suggestion = proposed ? { text: proposed, score: 1, source: 'answer' } : undefined;
 }
 
@@ -474,6 +477,7 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
       emptyFields.push(field);
       return null;
     }
+    field.cardDecision = value === proposed ? { action: 'approved' } : { action: 'edited', was: proposed ?? '', value };
     return value;
   };
 
@@ -533,6 +537,8 @@ export async function executeAutofill(fields: FormField[], payload: AutofillPayl
       const attachable = confirm && field.documentFileName && !field.manualOnlyReason && payload.adapterId !== 'workday' &&
         field.documentRole !== 'other' && payload.documentSelections?.[field.documentRole!] !== null;
       if (attachable && await approved(field, field.documentFileName!, null, 'file') === null) return;
+      // The applicant may have chosen another saved file on the card.
+      if (payload.currentDocumentSelections) payload.documentSelections = payload.currentDocumentSelections();
       const outcome = attachApplicationDocument(field, payload);
       recordOutcome(field, outcome, null);
       if (outcome.status === 'verified') {
